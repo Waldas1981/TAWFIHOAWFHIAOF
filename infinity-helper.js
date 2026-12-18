@@ -65,7 +65,7 @@
       <button data-action="resetLearning">Reset learning</button> <button data-action="clearLog">Clear log</button>
       <label>Related research focus <select data-field="researchFocus"><option value="auto">Automatic</option><option value="people">People</option><option value="stories">Stories &amp; characters</option><option value="games">Games &amp; technology</option><option value="music">Music</option><option value="places">Places</option><option value="books">Books</option><option value="nature">Nature</option><option value="science">Science &amp; space</option><option value="sports">Sports</option></select></label><br>
       <label>Related recipe searches <select data-field="researchDepth"><option value="3">3 (balanced)</option><option value="1">1 (light)</option><option value="5">5 (thorough)</option></select></label><br>
-      <label>On server error <select data-field="serverErrorAction"><option value="skip">Try another pair once</option><option value="pause">Pause</option></select></label><br>
+      <label>On craft error <select data-field="serverErrorAction"><option value="skip">Try another pair once</option><option value="pause">Pause</option></select></label><br>
       <label>After first discovery <select data-field="firstAction"><option value="continue">Keep going</option><option value="pause">Pause</option></select></label><br>
       <small>Shortcut: Alt+Shift+P pauses or resumes.</small>
     </details>
@@ -431,8 +431,11 @@
         const observed = responseForPair ? await responseForPair : null;
         if (closed) return;
         const code = error.status || (observed && observed.status);
-        if (code) log(`Server HTTP ${code} for ${a.text} + ${b.text}${target ? ' while looking for ' + target : ''}. No result was recorded.`, 'error');
-        if (running && !singleStep && [500, 502, 503, 504].includes(code) &&
+        const issue = code ? `Server HTTP ${code}` : 'Craft error';
+        log(`${issue} for ${a.text} + ${b.text}${target ? ' while looking for ' + target : ''}. No result was recorded.`, 'error');
+        // Do not continue on access-denied or rate-limit responses.
+        const maySkip = ![401, 403, 429].includes(code);
+        if (running && !singleStep && maySkip &&
             field('serverErrorAction').value !== 'pause' && consecutiveServerFailures === 0) {
           // A server failure is not Nothing and is not saved as a tried pair.
           // Set it aside temporarily; stop if the next pair fails as well.
@@ -448,16 +451,16 @@
                 .sort((x, y) => embeddedExcess(x.text, target) - embeddedExcess(y.text, target))[0];
               if (close) { focus.anchor = close.text; focus.anchorRemaining = 5; }
             }
-            status(`Game server HTTP ${code} for ${a.text} + ${b.text}. Recipe step failed; searching alternatives for ${target} after ${delay() / 1000} seconds.`);
+            status(`Game ${issue} for ${a.text} + ${b.text}. Recipe step failed; searching alternatives for ${target} after ${delay() / 1000} seconds.`);
           } else {
-            status(`Game server HTTP ${code} for ${a.text} + ${b.text}. Trying another pair after ${delay() / 1000} seconds.`);
+            status(`Game ${issue} for ${a.text} + ${b.text}. Trying another pair after ${delay() / 1000} seconds.`);
           }
-        } else if (running && !singleStep && [500, 502, 503, 504].includes(code) &&
+        } else if (running && !singleStep && maySkip &&
                    field('serverErrorAction').value !== 'pause' && consecutiveServerFailures === 1 && !recoveryUsed) {
           // One bounded recovery attempt, not a loop against an unhealthy server.
           temporarilyBlocked.set(pairKey(a.text, b.text), Date.now() + 10 * 60000);
           consecutiveServerFailures++; recoveryUsed = true; recoveryWait = 60000;
-          status(`Game server HTTP ${code} for ${a.text} + ${b.text} again. Cooling down for 60 seconds, then trying once more.`);
+          status(`Game ${issue} for ${a.text} + ${b.text} again. Cooling down for 60 seconds, then trying once more.`);
         } else {
           console.error('Infinity Explorer:', error);
           pause(code ? `Game server HTTP ${code} for ${a.text} + ${b.text}. Paused after repeated errors. Check Activity → Server errors for failed pairs.` : `Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`);

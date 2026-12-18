@@ -691,3 +691,33 @@ test('target-specific server errors record the actual pair without recording a c
   assert.equal(app.saved['infinity-explorer-pairs-v1-0'], undefined);
   app.context.infinityExplorer.close();
 });
+
+test('other craft errors skip a pair but rate-limit and access errors pause', async () => {
+  for (const status of [400, 404]) {
+    const app = setup({ fail: true, failCode: status });
+    await new Promise(setImmediate);
+    assert.match(app.fields.status.textContent, /Trying another pair/);
+    assert.equal(app.saved['infinity-explorer-pairs-v1-0'], undefined);
+    app.context.infinityExplorer.close();
+  }
+  for (const status of [401, 403, 429]) {
+    const app = setup({ fail: true, failCode: status });
+    await new Promise(setImmediate);
+    assert.match(app.fields.status.textContent, /Paused/);
+    assert.equal(app.requests.length, 1);
+    app.context.infinityExplorer.close();
+  }
+});
+
+test('an unconfirmed craft exception is skipped without treating it as Nothing', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  const originalCount = JSON.parse(app.saved['infinity-explorer-pairs-v1-0']).length;
+  app.context.IC.craft = async (a, b) => { app.requests.push([a, b]); throw new Error('temporary failure'); };
+  app.context.infinityExplorer.start();
+  await new Promise(setImmediate);
+  assert.match(app.fields.status.textContent, /Craft error.*Trying another pair/);
+  assert.equal(JSON.parse(app.saved['infinity-explorer-pairs-v1-0']).length, originalCount);
+  app.context.infinityExplorer.close();
+});
