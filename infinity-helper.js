@@ -14,6 +14,12 @@
   const save = String(IC.getCurrentSave ? IC.getCurrentSave() : 'default');
   const storageKey = 'infinity-explorer-pairs-v1-' + save;
   const learningKey = 'infinity-explorer-learning-v1-' + save;
+  const firstsKey = 'infinity-explorer-firsts-v1-' + save;
+  let firstHistory = [];
+  try {
+    const saved = JSON.parse(localStorage.getItem(firstsKey) || '[]');
+    if (Array.isArray(saved)) firstHistory = saved.filter(row => row && [row.result, row.a, row.b, row.time].every(x => typeof x === 'string')).slice(-1000);
+  } catch (_) { /* Use an in-memory history if storage is unavailable. */ }
   const learning = new Map();
   try {
     const saved = JSON.parse(localStorage.getItem(learningKey) || '[]');
@@ -42,7 +48,7 @@
     <label style="display:block;margin:6px 0">Speed <select data-field="speed"><option value="2000">Balanced (2 sec)</option><option value="1000">Fast (1 sec)</option><option value="5000">Gentle (5 sec)</option></select></label>
     <div style="display:flex;gap:6px"><button data-action="toggle">▶ Start</button><button data-action="clear" title="Forget tried pairs for this save">Forget tried pairs</button></div>
     <p data-field="status" role="status" style="margin:9px 0">Paused.</p>
-    <div data-field="stats" style="color:#cbd5e1"></div><details style="margin-top:6px"><summary>Your collection</summary><div data-field="collection" style="max-height:100px;overflow:auto;overflow-wrap:anywhere"></div></details><div data-field="log" style="margin-top:8px;max-height:150px;overflow:auto;overflow-wrap:anywhere;color:#dbeafe"></div>`;
+    <div data-field="stats" style="color:#cbd5e1"></div><details style="margin-top:6px"><summary>🏆 First discovery history</summary><button data-action="export">Download history</button><div data-field="firsts" style="max-height:120px;overflow:auto;overflow-wrap:anywhere"></div></details><details style="margin-top:6px"><summary>Your collection</summary><div data-field="collection" style="max-height:100px;overflow:auto;overflow-wrap:anywhere"></div></details><div data-field="log" style="margin-top:8px;max-height:150px;overflow:auto;overflow-wrap:anywhere;color:#dbeafe"></div>`;
   document.body.appendChild(panel);
   const field = name => panel.querySelector(`[data-field="${name}"]`);
   const button = action => panel.querySelector(`[data-action="${action}"]`);
@@ -51,6 +57,7 @@
     const items = getItems();
     field('stats').textContent = `${items.length} items in your game · ${count} tried this session · ${newItems} new to you · ${firstDiscoveries} confirmed first discoveries · ${tried.size} pairs remembered · ${dryStreak} attempts since a new item`;
     field('collection').textContent = items.map(i => `${i.emoji || ''} ${i.text}`).join(' · ');
+    field('firsts').textContent = firstHistory.length ? firstHistory.slice().reverse().map(row => `${row.a} + ${row.b} → ${row.result}`).join(' · ') : 'No confirmed first discoveries recorded by this helper yet.';
   };
   function log(text) {
     const line = document.createElement('div');
@@ -68,6 +75,7 @@
     try {
       localStorage.setItem(storageKey, JSON.stringify([...tried]));
       localStorage.setItem(learningKey, JSON.stringify([...learning].map(([name, value]) => [name, value.tries, value.hits, value.firsts])));
+      localStorage.setItem(firstsKey, JSON.stringify(firstHistory));
     }
     catch (_) { status('Storage unavailable: tried pairs will be forgotten on reload.'); }
   }
@@ -256,7 +264,11 @@
       const isNew = name && !items.some(x => x.text === name);
       const isFirst = !!(response && response.first);
       learnPair(a.text, b.text, !!isNew, isFirst);
-      if (isFirst) firstDiscoveries++;
+      if (isFirst && name) {
+        firstDiscoveries++;
+        firstHistory.push({ result: name, a: a.text, b: b.text, time: new Date().toISOString() });
+        if (firstHistory.length > 1000) firstHistory.shift();
+      }
       dryStreak = isNew ? 0 : dryStreak + 1;
       if (isNew) { newItems++; recent = [name, ...recent.filter(x => x !== name)].slice(0, 30); }
       log(`${a.text} + ${b.text} → ${name ? (result.emoji || '') + ' ' + name : 'Nothing / no result'}${isNew ? ' ✨ new item' : ''}${isFirst ? ' 🏆 first discovery' : ''}`);
@@ -354,6 +366,16 @@
     if (running) { pause(); return; }
     running = true; button('toggle').textContent = '⏸ Pause';
     if (!busy) tick(); else status('Finishing the current combination…');
+  };
+  button('export').onclick = () => {
+    if (!firstHistory.length) { status('No confirmed first discoveries to download yet.'); return; }
+    const text = JSON.stringify({ save, firstDiscoveries: firstHistory }, null, 2);
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'infinite-craft-first-discoveries.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   button('clear').onclick = () => {
     if (!confirm('Forget the helper’s tried pairs for this save? Your game collection will not be deleted.')) return;

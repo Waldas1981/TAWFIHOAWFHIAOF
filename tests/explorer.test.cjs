@@ -6,20 +6,24 @@ const fs = require('node:fs');
 const script = fs.readFileSync('infinity-helper.js', 'utf8');
 
 function setup({ fail = false, first = false } = {}) {
-  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed'].map(k => [k, {
+  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts'].map(k => [k, {
     textContent: '', value: '', children: [], prepend(line) { this.children.unshift(line); },
   }]));
-  const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'discoveries'].map(k => [k, {
+  const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'discoveries', 'export'].map(k => [k, {
     textContent: '', click() { this.onclick(); },
   }]));
   const panel = { style: {}, querySelector(s) { const key = s.match(/"(.*?)"/)[1]; return s.includes('data-field') ? fields[key] : buttons[key]; }, remove() {} };
   const items = [{ id: 1, text: 'Water', emoji: '💧', recipes: [] }, { id: 2, text: 'Fire', emoji: '🔥', recipes: [] }];
   const requests = [];
   const saved = {};
-  let timer, wait;
-  const context = { URL, URLSearchParams, console, alert: assert.fail, confirm: () => true,
+  let timer, wait, downloaded, blob;
+  class MockURL extends URL {
+    static createObjectURL(value) { blob = value; return 'blob:test'; }
+    static revokeObjectURL() {}
+  }
+  const context = { URL: MockURL, URLSearchParams, Blob, console, alert: assert.fail, confirm: () => true,
     location: { hostname: 'neal.fun', pathname: '/infinite-craft/', href: 'https://neal.fun/infinite-craft/' },
-    document: { createElement: type => type === 'div' && !context.made ? (context.made = true, panel) : {}, body: { appendChild() {} } },
+    document: { createElement: type => type === 'a' ? { click() { downloaded = this.download; } } : type === 'div' && !context.made ? (context.made = true, panel) : {}, body: { appendChild() {} } },
     localStorage: { getItem: k => saved[k] || null, setItem: (k, v) => { saved[k] = v; } },
     setTimeout: (fn, ms) => { timer = fn; wait = ms; return 1; }, clearTimeout: () => { timer = null; },
   };
@@ -32,7 +36,7 @@ function setup({ fail = false, first = false } = {}) {
     const item = { id: 3, text: 'Steam', emoji: '☁️', recipes: [] }; items.push(item); return item;
   } };
   vm.runInNewContext(script.replace('  function learnPair(a, b, isNew, isFirst) {', '  window.__testRelevance = relevance;\n  function learnPair(a, b, isNew, isFirst) {').replace('  function choose(items, target) {', '  window.__testDiscoveryPotential = discoveryPotential; window.__testExplorationBonus = explorationBonus;\n  function choose(items, target) {'), context);
-  return { context, fields, buttons, requests, saved, get timer() { return timer; }, get wait() { return wait; } };
+  return { context, fields, buttons, requests, saved, get timer() { return timer; }, get wait() { return wait; }, get downloaded() { return downloaded; }, get blob() { return blob; } };
 }
 
 test('starts automatically, crafts with game API, and displays the updated collection', async () => {
@@ -153,11 +157,18 @@ test('distinguishes new-to-you items from game-confirmed first discoveries', asy
   await new Promise(setImmediate);
   assert.match(ordinary.fields.stats.textContent, /1 new to you · 0 confirmed first discoveries/);
   assert.doesNotMatch(ordinary.fields.log.children[0].textContent, /first discovery/);
+  assert.deepEqual(JSON.parse(ordinary.saved['infinity-explorer-firsts-v1-0']), []);
   ordinary.context.infinityExplorer.close();
   const first = setup({ first: true });
   await new Promise(setImmediate);
   assert.match(first.fields.stats.textContent, /1 new to you · 1 confirmed first discoveries/);
   assert.match(first.fields.log.children[0].textContent, /first discovery/);
+  assert.match(first.fields.firsts.textContent, /Steam/);
+  const history = JSON.parse(first.saved['infinity-explorer-firsts-v1-0']);
+  assert.equal(history.length, 1);
+  assert.equal(history[0].result, 'Steam');
+  assert.equal(history[0].a, first.requests[0][0]);
+  assert.equal(history[0].b, first.requests[0][1]);
   const learned = JSON.parse(first.saved['infinity-explorer-learning-v1-0']);
   assert.ok(learned.every(row => row[3] === 1));
   first.context.infinityExplorer.close();
@@ -185,5 +196,17 @@ test('dry-spell strategy favors less-used ingredients without claiming they are 
   app.timer();
   await new Promise(setImmediate);
   assert.match(app.fields.stats.textContent, /1 attempts since a new item/);
+  app.context.infinityExplorer.close();
+});
+
+
+test('downloads confirmed first discovery history as JSON', async () => {
+  const app = setup({ first: true });
+  await new Promise(setImmediate);
+  app.buttons.export.click();
+  assert.equal(app.downloaded, 'infinite-craft-first-discoveries.json');
+  const data = JSON.parse(await app.blob.text());
+  assert.equal(data.firstDiscoveries[0].result, 'Steam');
+  assert.equal(data.firstDiscoveries[0].a, app.requests[0][0]);
   app.context.infinityExplorer.close();
 });
