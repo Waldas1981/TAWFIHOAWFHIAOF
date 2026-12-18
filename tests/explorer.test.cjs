@@ -102,3 +102,32 @@ test('target hints match whole words rather than unrelated substrings', async ()
   assert.equal(relevance('Fire', 'Fire Dragon'), 0.5);
   app.context.infinityExplorer.close();
 });
+
+test('researches a related recipe when the target is unknown and crafts it first', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.context.IC.getItems().pop();
+  app.fields.target.value = 'Mythic';
+  const original = app.context.fetch;
+  const lookedUp = [];
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'neal.fun') return original(value);
+    if (url.hostname === 'en.wikipedia.org') return { ok: true, json: async () => ({ query: { pages: [{ links: [{ title: 'Steam' }] }] } }) };
+    const item = url.searchParams.get('id');
+    lookedUp.push(item);
+    return { ok: true, json: async () => ({ steps: item === 'Steam' ? [{ a: { id: 'Water' }, b: { id: 'Fire' }, result: { id: 'Steam' } }] : [] }) };
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.deepEqual(lookedUp, ['Mythic', 'Steam']);
+  assert.match(app.fields.research.textContent, /related item Steam/);
+  assert.equal(app.requests.length, 2);
+  assert.ok(app.timer);
+  app.timer();
+  await new Promise(setImmediate);
+  assert.ok(app.requests.length >= 3);
+  assert.ok(app.fields.log.children.some(line => /Related item Steam is ready/.test(line.textContent)));
+  app.context.infinityExplorer.close();
+});

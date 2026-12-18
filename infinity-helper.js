@@ -29,7 +29,7 @@
   const pairKey = (a, b) => JSON.stringify([a, b].sort());
   let running = false, closed = false, busy = false, timer = null, count = 0, discoveries = 0;
   let recent = [];
-  let plan = null;
+  let plan = null, focus = null;
   let researchVersion = 0, searching = false;
   const panel = document.createElement('div');
   panel.id = 'infinity-explorer-panel';
@@ -37,7 +37,7 @@
   panel.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong>🔎 Infinity Explorer</strong><button data-action="close" title="Close">✕</button></div>
     <p style="margin:8px 0">Automatically combines items from your game collection.</p>
     <label>Optional target <input data-field="target" placeholder="e.g. Dragon" style="box-sizing:border-box;width:100%;margin:4px 0 8px;padding:6px"></label>
-    <div style="display:flex;gap:6px;margin-bottom:6px"><button data-action="research">Find recipe</button><button data-action="discoveries">New discoveries</button></div><div data-field="research" aria-live="polite" style="color:#cbd5e1;font-size:12px">Find recipe sends your target to Infinite Craft Browser.</div>
+    <div style="display:flex;gap:6px;margin-bottom:6px"><button data-action="research">Find recipe</button><button data-action="discoveries">New discoveries</button></div><div data-field="research" aria-live="polite" style="color:#cbd5e1;font-size:12px">Find recipe sends your target to Infinite Craft Browser and Wikipedia; related words may also be sent to Infinite Craft Browser.</div>
     <div style="display:flex;gap:6px"><button data-action="toggle">▶ Start</button><button data-action="clear" title="Forget tried pairs for this save">Forget tried pairs</button></div>
     <p data-field="status" role="status" style="margin:9px 0">Paused.</p>
     <div data-field="stats" style="color:#cbd5e1"></div><details style="margin-top:6px"><summary>Your collection</summary><div data-field="collection" style="max-height:100px;overflow:auto;overflow-wrap:anywhere"></div></details><div data-field="log" style="margin-top:8px;max-height:150px;overflow:auto;overflow-wrap:anywhere;color:#dbeafe"></div>`;
@@ -92,7 +92,8 @@
   function choose(items, target) {
     const random = list => list[Math.floor(Math.random() * list.length)];
     const recentSet = new Set(recent);
-    const similarities = new Map(items.map(item => [item.text, relevance(item.text, target)]));
+    const hints = focus && focus.target.toLowerCase() === target.toLowerCase() ? focus.terms : [];
+    const similarities = new Map(items.map(item => [item.text, Math.max(relevance(item.text, target), ...hints.map(h => relevance(item.text, h) * 0.6))]));
     // Include all names with any similarity, but retain random exploration even
     // when none match: useful ingredients often don't resemble the target.
     const matches = target ? items.filter(i => similarities.get(i.text) > 0.15) : [];
@@ -165,9 +166,13 @@
     if (!items.length) { pause('No elements found. Is the game fully loaded?'); return; }
     syncRecipes(items);
     stats();
-    const target = plan ? plan.target : '';
+    const target = plan ? plan.target : (focus ? focus.target : '');
     let expected = null;
     let pair;
+    if (target && field('target').value.trim().toLowerCase() !== target.toLowerCase()) {
+      pause('Target changed. Find its recipe again or choose New discoveries.'); return;
+    }
+    if (target && items.some(item => item.text.toLowerCase() === target.toLowerCase())) { focus = null; plan = null; pause(`Found ${target}!`); return; }
     if (plan) {
       if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) {
         pause('Target changed. Find its recipe again or choose New discoveries.'); return;
@@ -175,13 +180,19 @@
       const have = new Map(items.map(item => [item.text.toLowerCase(), item]));
       if (have.has(target.toLowerCase())) { plan = null; pause(`Found ${target}!`); return; }
       while (plan.steps.length && have.has(plan.steps[0].result.toLowerCase())) plan.steps.shift();
-      if (!plan.steps.length) { pause('Recipe ended without the target. Find another recipe.'); return; }
+      if (!plan.steps.length && plan.related && have.has(plan.goal.toLowerCase())) {
+        log(`Related item ${plan.goal} is ready; exploring toward ${target}.`);
+        plan = null;
+      } else if (!plan.steps.length) { pause('Recipe ended without its result. Find another recipe.'); return; }
+    }
+    if (plan) {
+      const have = new Map(items.map(item => [item.text.toLowerCase(), item]));
       const step = plan.steps[0];
       const a = have.get(step.a.toLowerCase()), b = have.get(step.b.toLowerCase());
       if (!a || !b) { pause(`Recipe needs ${!a ? step.a : step.b}, which is missing. Try another recipe.`); return; }
       pair = [a, b]; expected = step.result;
     } else {
-      pair = choose(items, '');
+      pair = choose(items, target);
       if (!pair) { pause('All pairs in this collection have been tried.'); return; }
     }
     const [a, b] = pair;
@@ -211,7 +222,7 @@
       log(`${a.text} + ${b.text} → ${name ? (result.emoji || '') + ' ' + name : 'Nothing / no result'}${isNew ? ' ✨ new item' : ''}${response && response.first ? ' 🏆 first discovery' : ''}`);
       persist(); stats();
       if (expected && (!name || name.toLowerCase() !== expected.toLowerCase())) pause(`Recipe expected ${expected}, but got ${name || 'Nothing'}. Stopped; recipe may be outdated.`);
-      else if (target && name && name.toLowerCase() === target.toLowerCase()) { plan = null; pause(`Found ${name}!`); }
+      else if (target && name && name.toLowerCase() === target.toLowerCase()) { plan = null; focus = null; pause(`Found ${name}!`); }
       else if (running) status('Running — waiting 3 seconds before the next combination.');
     } catch (error) {
       if (!closed) { console.error('Infinity Explorer:', error); pause(`Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`); }
@@ -227,26 +238,58 @@
     if (!target) { field('research').textContent = 'Enter a target first.'; return; }
     if (busy) { field('research').textContent = 'Wait for the current craft to finish, then try again.'; return; }
     pause('Looking up a recipe…');
-    plan = null;
+    plan = null; focus = null;
     const version = ++researchVersion;
     button('research').disabled = true;
     searching = true;
     field('research').textContent = 'Checking Infinite Craft Browser…';
     try {
-      const url = new URL('https://infinibrowser.wiki/api/recipe');
-      url.searchParams.set('id', target);
-      const response = await window.fetch(url.href);
-      if (!response.ok) throw new Error('Recipe service returned HTTP ' + response.status);
-      const data = await response.json();
+      async function recipeFor(name) {
+        const url = new URL('https://infinibrowser.wiki/api/recipe');
+        url.searchParams.set('id', name);
+        const response = await window.fetch(url.href, { credentials: 'omit' });
+        if (response.status === 404) return null;
+        if (!response.ok) throw new Error('Recipe service returned HTTP ' + response.status);
+        const data = await response.json();
+        if (!data || !Array.isArray(data.steps) || data.steps.length > 500) return null;
+        const steps = data.steps.map(step => ({ a: step && step.a && step.a.id, b: step && step.b && step.b.id, result: step && step.result && step.result.id }));
+        if (!steps.length || steps.some(step => [step.a, step.b, step.result].some(x => typeof x !== 'string' || !x.trim())) ||
+            !steps.some(step => step.result.toLowerCase() === name.toLowerCase())) return null;
+        return steps;
+      }
+      const steps = await recipeFor(target);
       if (closed || version !== researchVersion) return;
       if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
-      if (!data || !Array.isArray(data.steps) || !data.steps.length || data.steps.length > 500) throw new Error('No usable recipe found');
-      const steps = data.steps.map(step => ({ a: step && step.a && step.a.id, b: step && step.b && step.b.id, result: step && step.result && step.result.id }));
-      if (steps.some(step => [step.a, step.b, step.result].some(x => typeof x !== 'string' || !x.trim())) ||
-          !steps.some(step => step.result.toLowerCase() === target.toLowerCase())) throw new Error('Incomplete or unexpected recipe');
-      plan = { target, steps };
+      if (steps) {
+        plan = { target, goal: target, steps, related: false };
+        focus = { target, terms: [] };
+        field('research').textContent = `Found ${steps.length} recipe steps. Crafting missing items.`;
+      } else {
+        // Wikipedia links are contextual hints, not evidence of a game recipe.
+        const params = new URLSearchParams({ action: 'query', format: 'json', formatversion: '2',
+          prop: 'links', plnamespace: '0', pllimit: '20', redirects: '1', titles: target, origin: '*' });
+        const wiki = await window.fetch('https://en.wikipedia.org/w/api.php?' + params, { credentials: 'omit' });
+        if (!wiki.ok) throw new Error('Related-word research failed (HTTP ' + wiki.status + ')');
+        const data = await wiki.json();
+        if (closed || version !== researchVersion) return;
+        if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
+        const page = data && data.query && data.query.pages && data.query.pages[0];
+        const links = page && Array.isArray(page.links) ? page.links : [];
+        const have = new Set(getItems().map(i => i.text.toLowerCase()));
+        const terms = links.map(link => link.title).filter(name => typeof name === 'string' && name.length <= 60 &&
+          !name.includes('(') && name.toLowerCase() !== target.toLowerCase()).slice(0, 12);
+        focus = { target, terms };
+        // At most three community lookups, and never look up the same item twice.
+        for (const name of [...new Set(terms.filter(name => !have.has(name.toLowerCase())))].slice(0, 3)) {
+          const relatedSteps = await recipeFor(name);
+          if (closed || version !== researchVersion) return;
+          if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
+          if (relatedSteps) { plan = { target, goal: name, steps: relatedSteps, related: true }; break; }
+        }
+        field('research').textContent = plan ? `No target recipe found. Making related item ${plan.goal}, then exploring toward ${target}.` :
+          `No target recipe found. Exploring toward ${target}${terms.length ? ' using related words: ' + terms.join(', ') : ' (no related words found)'}.`;
+      }
       searching = false;
-      field('research').textContent = `Found ${steps.length} recipe steps. Crafting missing items.`;
       button('toggle').click();
     } catch (error) {
       if (!closed && version === researchVersion) {
@@ -262,7 +305,7 @@
     researchVersion++;
     searching = false;
     button('research').disabled = false;
-    plan = null;
+    plan = null; focus = null;
     field('research').textContent = 'Exploring untried combinations for new items.';
     if (!running) button('toggle').click();
   };
