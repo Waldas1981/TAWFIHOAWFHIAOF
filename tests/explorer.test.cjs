@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const script = fs.readFileSync('infinity-helper.js', 'utf8');
 
 function setup({ fail = false, first = false, failCode = 429 } = {}) {
-  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude', 'goal', 'collectionSearch', 'firstAction', 'logFilter'].map(k => [k, {
+  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude', 'goal', 'collectionSearch', 'firstAction', 'logFilter', 'researchFocus'].map(k => [k, {
     textContent: '', value: '', children: [], listeners: {}, replaceChildren() { this.children = []; }, prepend(line) { this.children.unshift(line); }, addEventListener(type, fn) { this.listeners[type] = fn; },
   }]));
   const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'discoveries', 'export', 'resetLearning', 'clearLog', 'exportCollection', 'step', 'exportLog'].map(k => [k, {
@@ -489,5 +489,38 @@ test('target exploration first combines owned ingredients matching different tar
   await app.buttons.research.onclick();
   await new Promise(setImmediate);
   assert.deepEqual([...app.requests[1]].sort(), ['Dragon', 'Wizard']);
+  app.context.infinityExplorer.close();
+});
+
+
+test('games research focus prioritizes developer and platform relationships', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.context.IC.getItems().pop();
+  app.fields.target.value = 'Example Game';
+  app.fields.researchFocus.value = 'games';
+  const original = app.context.fetch;
+  const lookups = [];
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'neal.fun') return original(value);
+    if (url.hostname === 'en.wikipedia.org') return { ok: true, json: async () => ({ query: { pages: [{ pageprops: { wikibase_item: 'Q1' }, links: [] }] } }) };
+    if (url.hostname === 'www.wikidata.org') {
+      if (url.searchParams.get('props') === 'claims') return { ok: true, json: async () => ({ entities: { Q1: { claims: {
+        P57: [{ mainsnak: { datavalue: { value: { id: 'Q2' } } } }],
+        P178: [{ mainsnak: { datavalue: { value: { id: 'Q3' } } } }],
+        P400: [{ mainsnak: { datavalue: { value: { id: 'Q4' } } } }],
+      } } } }) };
+      assert.equal(url.searchParams.get('ids'), 'Q3|Q4|Q2');
+      return { ok: true, json: async () => ({ entities: { Q2: { labels: { en: { value: 'Director' } } }, Q3: { labels: { en: { value: 'Steam' } } }, Q4: { labels: { en: { value: 'Console' } } } } }) };
+    }
+    const name = url.searchParams.get('id'); lookups.push(name);
+    return { ok: true, json: async () => ({ steps: name === 'Steam' ? [{ a: { id: 'Water' }, b: { id: 'Fire' }, result: { id: 'Steam' } }] : [] }) };
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.deepEqual(lookups, ['Example Game', 'Steam']);
+  assert.match(app.fields.research.textContent, /Steam \(developer\)/);
   app.context.infinityExplorer.close();
 });

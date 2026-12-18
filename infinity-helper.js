@@ -62,6 +62,7 @@
       <small>Zero means no limit. Time is measured since the helper opened.</small><br>
       <label>Exclude ingredients from exploration (comma-separated)<input data-field="exclude" placeholder="e.g. Water, Fire" style="box-sizing:border-box;width:100%"></label>
       <button data-action="resetLearning">Reset learning</button> <button data-action="clearLog">Clear log</button>
+      <label>Related research focus <select data-field="researchFocus"><option value="auto">Automatic</option><option value="people">People</option><option value="stories">Stories &amp; characters</option><option value="games">Games &amp; technology</option><option value="music">Music</option><option value="places">Places</option><option value="books">Books</option></select></label><br>
       <label>After first discovery <select data-field="firstAction"><option value="continue">Keep going</option><option value="pause">Pause</option></select></label><br>
       <small>Shortcut: Alt+Shift+P pauses or resumes.</small>
     </details>
@@ -489,10 +490,26 @@
             if (closed || version !== researchVersion) return;
             if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed');
             const claims = info && info.entities && info.entities[entityId] && info.entities[entityId].claims || {};
-            // Take at most one per relationship first, so cast members do not
-            // crowd out characters, series, genres, or settings. These are hints.
-            const properties = [['P57', 'director'], ['P161', 'cast'], ['P674', 'character'],
-              ['P50', 'author'], ['P170', 'creator'], ['P179', 'series'], ['P136', 'genre'], ['P840', 'setting']];
+            // At most one name per relationship. Focus changes priority, not
+            // the actual game results. All Wikidata assertions are only hints.
+            const catalog = [
+              ['P57', 'director', 'people'], ['P161', 'cast', 'people'], ['P674', 'character', 'stories'],
+              ['P50', 'author', 'books'], ['P170', 'creator', 'people'], ['P179', 'series', 'stories'],
+              ['P136', 'genre', 'stories'], ['P840', 'setting', 'places'], ['P58', 'screenwriter', 'people'],
+              ['P162', 'producer', 'people'], ['P86', 'composer', 'music'], ['P175', 'performer', 'music'],
+              ['P676', 'lyricist', 'music'], ['P144', 'based on', 'stories'], ['P155', 'previous work', 'stories'],
+              ['P156', 'next work', 'stories'], ['P921', 'subject', 'stories'], ['P123', 'publisher', 'books'],
+              ['P407', 'language', 'books'], ['P178', 'developer', 'games'], ['P400', 'platform', 'games'],
+              ['P176', 'manufacturer', 'games'], ['P272', 'studio', 'games'], ['P277', 'programming language', 'games'],
+              ['P306', 'operating system', 'games'], ['P276', 'location', 'places'], ['P495', 'country of origin', 'places'],
+              ['P17', 'country', 'places'], ['P131', 'administrative region', 'places'], ['P30', 'continent', 'places'],
+              ['P36', 'capital', 'places'], ['P19', 'birthplace', 'people'], ['P27', 'citizenship', 'people'],
+              ['P106', 'occupation', 'people'], ['P101', 'field', 'people'], ['P138', 'named after', 'stories'],
+              ['P361', 'part of', 'stories'], ['P527', 'has part', 'stories'], ['P31', 'type', 'stories'],
+              ['P279', 'subclass', 'stories'], ['P166', 'award', 'stories'], ['P750', 'distributor', 'stories']
+            ];
+            const preferred = field('researchFocus').value;
+            const properties = catalog.slice().sort((a, b) => (b[2] === preferred) - (a[2] === preferred));
             const records = [];
             for (const [property, relationship] of properties) {
               const values = Array.isArray(claims[property]) ? claims[property] : [];
@@ -503,6 +520,7 @@
                   records.push({ id, relationship }); break;
                 }
               }
+              if (records.length >= 16) break;
             }
             if (records.length) {
               const labels = await wikidata({ ids: records.map(row => row.id).join('|'), props: 'labels', languages: 'en' });
@@ -627,7 +645,7 @@
   function close() { closed = true; pause(); document.removeEventListener('keydown', onKey); if (window.fetch === wrappedFetch) window.fetch = originalFetch; panel.remove(); if (window.infinityExplorer === api) delete window.infinityExplorer; }
   button('close').onclick = close;
   // Save only helper controls, not the target or collection, separately per save.
-  const settingsFields = ['speed', 'goal', 'firstAction', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude'];
+  const settingsFields = ['speed', 'goal', 'researchFocus', 'firstAction', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude'];
   try {
     const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}');
     for (const name of settingsFields) {
@@ -636,6 +654,7 @@
       if (name === 'speed' && !['1000', '2000', '5000'].includes(value)) continue;
       if (name === 'goal' && !['balanced', 'first', 'new'].includes(value)) continue;
       if (name === 'firstAction' && !['continue', 'pause'].includes(value)) continue;
+      if (name === 'researchFocus' && !['auto', 'people', 'stories', 'games', 'music', 'places', 'books'].includes(value)) continue;
       if (name.startsWith('max') && value !== '' && (!Number.isFinite(Number(value)) || Number(value) < 0)) continue;
       field(name).value = value;
     }
