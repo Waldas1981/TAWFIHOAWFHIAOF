@@ -41,6 +41,9 @@ test('starts automatically, crafts with game API, and displays the updated colle
   assert.match(app.fields.collection.textContent, /Steam/);
   assert.match(app.fields.stats.textContent, /3 items/);
   assert.ok(app.timer);
+  const learned = JSON.parse(app.saved['infinity-explorer-learning-v1-0']);
+  assert.ok(learned.length >= 1);
+  assert.ok(learned.every(row => row[1] === 1 && row[2] === 1));
   app.context.infinityExplorer.close();
 });
 

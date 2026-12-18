@@ -13,6 +13,14 @@
 
   const save = String(IC.getCurrentSave ? IC.getCurrentSave() : 'default');
   const storageKey = 'infinity-explorer-pairs-v1-' + save;
+  const learningKey = 'infinity-explorer-learning-v1-' + save;
+  const learning = new Map();
+  try {
+    const saved = JSON.parse(localStorage.getItem(learningKey) || '[]');
+    if (Array.isArray(saved)) for (const row of saved) {
+      if (Array.isArray(row) && typeof row[0] === 'string' && Number.isFinite(row[1]) && Number.isFinite(row[2]) && row[1] >= 0 && row[2] >= 0 && row[2] <= row[1]) learning.set(row[0], { tries: row[1], hits: row[2] });
+    }
+  } catch (_) { /* Learning will remain in memory. */ }
   let tried = new Set();
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || '[]');
@@ -52,25 +60,63 @@
     status(message);
   }
   function persist() {
-    try { localStorage.setItem(storageKey, JSON.stringify([...tried])); }
+    try {
+      localStorage.setItem(storageKey, JSON.stringify([...tried]));
+      localStorage.setItem(learningKey, JSON.stringify([...learning].map(([name, value]) => [name, value.tries, value.hits])));
+    }
     catch (_) { status('Storage unavailable: tried pairs will be forgotten on reload.'); }
   }
   function getItems() { return IC.getItems().filter(x => x && typeof x.text === 'string' && !x.hidden); }
-  function choose(items, target) {
-    // Mix recent discoveries, names resembling the target, and random elements.
-    const lower = target.toLowerCase();
-    const words = lower.split(/\s+/).filter(w => w.length > 2);
-    const matches = lower ? items.filter(i => {
-      const name = i.text.toLowerCase();
-      return name.includes(lower) || words.some(w => name.includes(w));
-    }) : [];
-    const random = list => list[Math.floor(Math.random() * list.length)];
-    for (let i = 0; i < 300; i++) {
-      const focus = matches.length && Math.random() < 0.6 ? matches :
-        recent.length && Math.random() < 0.5 ? items.filter(x => recent.includes(x.text)) : items;
-      const a = random(focus.length ? focus : items), b = random(items);
-      if (!tried.has(pairKey(a.text, b.text))) return [a, b];
+  function similarity(name, target) {
+    if (!target) return 0;
+    const clean = text => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const a = clean(name), b = clean(target);
+    if (!a || !b) return 0;
+    if (a.includes(b) || b.includes(a)) return 1;
+    // Character trigrams help with related spellings; this is not recipe knowledge.
+    const grams = text => {
+      const result = new Set();
+      for (let i = 0; i <= text.length - 3; i++) result.add(text.slice(i, i + 3));
+      return result;
+    };
+    const left = grams(a), right = grams(b);
+    if (!left.size || !right.size) return 0;
+    let overlap = 0;
+    for (const part of left) if (right.has(part)) overlap++;
+    return 2 * overlap / (left.size + right.size);
+  }
+  function learnPair(a, b, isNew) {
+    for (const name of new Set([a, b])) {
+      const record = learning.get(name) || { tries: 0, hits: 0 };
+      record.tries++;
+      if (isNew) record.hits++;
+      learning.set(name, record);
     }
+  }
+  function choose(items, target) {
+    const random = list => list[Math.floor(Math.random() * list.length)];
+    const recentSet = new Set(recent);
+    const similarities = new Map(items.map(item => [item.text, similarity(item.text, target)]));
+    // Include all names with any similarity, but retain random exploration even
+    // when none match: useful ingredients often don't resemble the target.
+    const matches = target ? items.filter(i => similarities.get(i.text) > 0.15) : [];
+    const fresh = recent.length ? items.filter(i => recentSet.has(i.text)) : [];
+    const rate = name => {
+      const value = learning.get(name) || { tries: 0, hits: 0 };
+      return (value.hits + 1) / (value.tries + 2); // smoothing keeps untried items viable
+    };
+    let best = null, bestScore = -Infinity;
+    for (let i = 0; i < 160; i++) {
+      const roll = Math.random();
+      const focus = roll < 0.35 && matches.length ? matches : roll < 0.65 && fresh.length ? fresh : items;
+      const a = random(focus), b = random(items);
+      if (tried.has(pairKey(a.text, b.text))) continue;
+      const targetScore = Math.max(similarities.get(a.text), similarities.get(b.text));
+      const score = rate(a.text) + rate(b.text) + targetScore * 2 +
+        (recentSet.has(a.text) || recentSet.has(b.text) ? 0.2 : 0) + Math.random() * 0.7;
+      if (score > bestScore) { best = [a, b]; bestScore = score; }
+    }
+    if (best) return best;
     // Fall back to a complete sweep when random sampling misses remaining pairs.
     for (let i = 0; i < items.length; i++) for (let j = i; j < items.length; j++) {
       if (!tried.has(pairKey(items[i].text, items[j].text))) return [items[i], items[j]];
@@ -151,6 +197,7 @@
       tried.add(key); count++;
       const name = result && result.text;
       const isNew = name && !items.some(x => x.text === name);
+      learnPair(a.text, b.text, !!isNew);
       if (isNew) { discoveries++; recent = [name, ...recent.filter(x => x !== name)].slice(0, 30); }
       log(`${a.text} + ${b.text} → ${name ? (result.emoji || '') + ' ' + name : 'Nothing / no result'}${isNew ? ' ✨' : ''}`);
       persist(); stats();
