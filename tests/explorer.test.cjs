@@ -31,7 +31,7 @@ function setup({ fail = false, first = false } = {}) {
     if (!r.ok) return null;
     const item = { id: 3, text: 'Steam', emoji: '☁️', recipes: [] }; items.push(item); return item;
   } };
-  vm.runInNewContext(script.replace('  function learnPair(a, b, isNew, isFirst) {', '  window.__testRelevance = relevance;\n  function learnPair(a, b, isNew, isFirst) {'), context);
+  vm.runInNewContext(script.replace('  function learnPair(a, b, isNew, isFirst) {', '  window.__testRelevance = relevance;\n  function learnPair(a, b, isNew, isFirst) {').replace('  function choose(items, target) {', '  window.__testDiscoveryPotential = discoveryPotential;\n  function choose(items, target) {'), context);
   return { context, fields, buttons, requests, saved, get timer() { return timer; }, get wait() { return wait; } };
 }
 
@@ -161,4 +161,14 @@ test('distinguishes new-to-you items from game-confirmed first discoveries', asy
   const learned = JSON.parse(first.saved['infinity-explorer-learning-v1-0']);
   assert.ok(learned.every(row => row[3] === 1));
   first.context.infinityExplorer.close();
+});
+
+
+test('discovery mode favors specific multiword items and existing first discoveries over starters', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  const score = app.context.__testDiscoveryPotential;
+  assert.ok(score({ text: 'Galactic Marshmallow Wizard' }) > score({ text: 'Fire' }));
+  assert.ok(score({ text: 'Dragon', discovery: true }) > score({ text: 'Dragon' }));
+  app.context.infinityExplorer.close();
 });

@@ -91,6 +91,17 @@
       learning.set(name, record);
     }
   }
+  function discoveryPotential(item) {
+    // Specific-looking multiword names are only a heuristic, not proof that a
+    // combination or its result will be a worldwide first discovery.
+    const parts = words(item.text);
+    if (!parts.length) return 0;
+    const starters = new Set(['fire', 'water', 'earth', 'wind']);
+    if (parts.length === 1 && starters.has(parts[0])) return -0.25;
+    const multiword = Math.min(3, parts.length - 1) * 0.18;
+    const specificity = Math.min(24, parts.join('').length) / 24 * 0.16;
+    return multiword + specificity + (item.discovery ? 0.25 : 0);
+  }
   function choose(items, target) {
     const random = list => list[Math.floor(Math.random() * list.length)];
     const recentSet = new Set(recent);
@@ -100,6 +111,7 @@
     // when none match: useful ingredients often don't resemble the target.
     const matches = target ? items.filter(i => similarities.get(i.text) > 0.15) : [];
     const fresh = recent.length ? items.filter(i => recentSet.has(i.text)) : [];
+    const unusual = !target ? items.filter(item => discoveryPotential(item) >= 0.3) : [];
     const rate = name => {
       const value = learning.get(name) || { tries: 0, hits: 0 };
       return (value.hits + 1) / (value.tries + 2); // smoothing keeps untried items viable
@@ -107,7 +119,8 @@
     let best = null, bestScore = -Infinity;
     for (let i = 0; i < 160; i++) {
       const roll = Math.random();
-      const focus = roll < 0.35 && matches.length ? matches : roll < 0.65 && fresh.length ? fresh : items;
+      const focus = roll < 0.35 && matches.length ? matches :
+        roll < 0.45 && unusual.length ? unusual : roll < 0.7 && fresh.length ? fresh : items;
       const a = random(focus), b = random(items);
       if (tried.has(pairKey(a.text, b.text))) continue;
       const targetScore = Math.max(similarities.get(a.text), similarities.get(b.text));
@@ -119,7 +132,7 @@
       };
       const score = rate(a.text) + rate(b.text) + targetScore * 3 +
         (firstRate(a.text) + firstRate(b.text)) * 2 +
-        (a.discovery || b.discovery ? 0.15 : 0) +
+        (target ? 0 : (discoveryPotential(a) + discoveryPotential(b))) +
         (recentSet.has(a.text) || recentSet.has(b.text) ? 0.2 : 0);
       if (score > bestScore) { best = [a, b]; bestScore = score; }
     }
