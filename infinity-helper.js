@@ -41,7 +41,7 @@
   const pairKey = (a, b) => JSON.stringify([a, b].sort());
   let running = false, closed = false, busy = false, timer = null, count = 0, newItems = 0, firstDiscoveries = 0;
   let recent = [];
-  let dryStreak = 0, singleStep = false, consecutiveServerFailures = 0;
+  let dryStreak = 0, singleStep = false, consecutiveServerFailures = 0, recoveryUsed = false;
   const temporarilyBlocked = new Map();
   let sessionLog = [];
   const sessionStarted = Date.now();
@@ -380,6 +380,7 @@
     const [a, b] = pair;
     status(`${!plan && choiceReason ? choiceReason + ': ' : 'Trying '}${a.text} + ${b.text}…`);
     busy = true;
+    let recoveryWait = 0;
     try {
       // Use the visible game's craft method when available, otherwise its save API.
       activePair = pairKey(a.text, b.text);
@@ -395,7 +396,7 @@
       if (!result && (!response || response.name !== 'Nothing')) {
         throw new Error('No confirmed result from the game; the pair was not marked as tried.');
       }
-      consecutiveServerFailures = 0;
+      consecutiveServerFailures = 0; recoveryUsed = false;
       if (!plan && focus && focus.anchorRemaining > 0 && (a.text === focus.anchor || b.text === focus.anchor)) focus.anchorRemaining--;
       const key = pairKey(a.text, b.text);
       tried.add(key); count++;
@@ -450,15 +451,21 @@
           } else {
             status(`Game server HTTP ${code}. Trying another pair after the normal ${delay() / 1000}-second wait.`);
           }
+        } else if (running && !singleStep && [500, 502, 503, 504].includes(code) &&
+                   field('serverErrorAction').value !== 'pause' && consecutiveServerFailures === 1 && !recoveryUsed) {
+          // One bounded recovery attempt, not a loop against an unhealthy server.
+          temporarilyBlocked.set(pairKey(a.text, b.text), Date.now() + 10 * 60000);
+          consecutiveServerFailures++; recoveryUsed = true; recoveryWait = 60000;
+          status(`Game server HTTP ${code} again. Cooling down for 60 seconds, then trying once more.`);
         } else {
           console.error('Infinity Explorer:', error);
-          pause(code ? `Game server error HTTP ${code}. Paused; this does not say whether the word is new. Try again later.` : `Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`);
+          pause(code ? `Game server HTTP ${code} keeps failing. Paused. Try combining two basic items manually; if that fails, try again later.` : `Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`);
         }
       }
     } finally {
       activePair = null; responseForPair = null;
       busy = false; singleStep = false;
-      if (running && !closed) timer = setTimeout(tick, delay());
+      if (running && !closed) timer = setTimeout(tick, recoveryWait || delay());
     }
   }
   // Recipe service receives only the requested item name, not the save.

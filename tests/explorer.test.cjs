@@ -55,7 +55,7 @@ test('starts automatically, crafts with game API, and displays the updated colle
 test('pauses on a server error without remembering the pair', async () => {
   const app = setup({ fail: true });
   await new Promise(setImmediate);
-  assert.match(app.fields.status.textContent, /server error/i);
+  assert.match(app.fields.status.textContent, /server HTTP/i);
   assert.equal(Object.keys(app.saved).length, 0);
   assert.equal(app.timer, null);
   app.context.infinityExplorer.close();
@@ -548,7 +548,7 @@ test('research depth bounds recipe lookups and includes later hints', async () =
 });
 
 
-test('server 500 moves to a different pair after the normal wait, then pauses on another failure', async () => {
+test('server 500 tries another pair, cools down once, then pauses if errors persist', async () => {
   const app = setup({ fail: true, failCode: 500 });
   await new Promise(setImmediate);
   assert.match(app.fields.status.textContent, /Trying another pair/);
@@ -556,8 +556,11 @@ test('server 500 moves to a different pair after the normal wait, then pauses on
   assert.equal(app.saved['infinity-explorer-pairs-v1-0'], undefined);
   app.timer(); await new Promise(setImmediate);
   assert.notDeepEqual([...app.requests[1]].sort(), [...app.requests[0]].sort());
+  assert.match(app.fields.status.textContent, /Cooling down for 60 seconds/);
+  assert.equal(app.wait, 60000);
+  app.timer(); await new Promise(setImmediate);
   assert.match(app.fields.status.textContent, /Paused/);
-  assert.equal(app.requests.length, 2);
+  assert.equal(app.requests.length, 3);
   assert.equal(app.saved['infinity-explorer-pairs-v1-0'], undefined);
   app.context.infinityExplorer.close();
 });
@@ -662,6 +665,8 @@ test('a target recipe server 500 switches to alternatives without losing the tar
   const failed = app.requests[1];
   app.timer(); await new Promise(setImmediate);
   assert.notDeepEqual([...app.requests[2]].sort(), [...failed].sort());
+  assert.match(app.fields.status.textContent, /Cooling down for 60 seconds/);
+  app.timer(); await new Promise(setImmediate);
   assert.match(app.fields.status.textContent, /Paused/);
   assert.equal(app.fields.target.value, 'Spider-Man: Brand New Day');
   app.context.infinityExplorer.close();
