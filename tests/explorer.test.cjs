@@ -643,3 +643,26 @@ test('finds even short target words inside whole words, not unrelated substrings
   assert.equal(app.requests[1][0], 'Super Cat');
   app.context.infinityExplorer.close();
 });
+
+test('a target recipe server 500 switches to alternatives without losing the target', async () => {
+  const app = setup({ fail: true, failCode: 500 });
+  app.context.infinityExplorer.pause();
+  await new Promise(setImmediate);
+  const original = app.context.fetch;
+  app.context.fetch = async url => {
+    if (new URL(url).hostname === 'neal.fun') return original(url);
+    return { ok: true, json: async () => ({ steps: [{ a: { id: 'Water' }, b: { id: 'Fire' }, result: { id: 'Spider-Man: Brand New Day' } }] }) };
+  };
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.match(app.fields.status.textContent, /Recipe step failed; searching alternatives for Spider-Man: Brand New Day/);
+  assert.equal(app.wait, 1000);
+  assert.equal(app.saved['infinity-explorer-pairs-v1-0'], undefined);
+  const failed = app.requests[1];
+  app.timer(); await new Promise(setImmediate);
+  assert.notDeepEqual([...app.requests[2]].sort(), [...failed].sort());
+  assert.match(app.fields.status.textContent, /Paused/);
+  assert.equal(app.fields.target.value, 'Spider-Man: Brand New Day');
+  app.context.infinityExplorer.close();
+});

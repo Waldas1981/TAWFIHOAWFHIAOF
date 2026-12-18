@@ -430,13 +430,26 @@
         const observed = responseForPair ? await responseForPair : null;
         if (closed) return;
         const code = error.status || (observed && observed.status);
-        if (running && !singleStep && !plan && [500, 502, 503, 504].includes(code) &&
+        if (running && !singleStep && [500, 502, 503, 504].includes(code) &&
             field('serverErrorAction').value !== 'pause' && consecutiveServerFailures === 0) {
           // A server failure is not Nothing and is not saved as a tried pair.
           // Set it aside temporarily; stop if the next pair fails as well.
           temporarilyBlocked.set(pairKey(a.text, b.text), Date.now() + 10 * 60000);
           consecutiveServerFailures++;
-          status(`Game server HTTP ${code}. Trying another pair after the normal ${delay() / 1000}-second wait.`);
+          if (plan) {
+            // A required recipe step failed: preserve the original goal and
+            // switch to searching alternatives, rather than pretending it worked.
+            plan = null;
+            if (target) {
+              focus = focus || { target, terms: [] };
+              const close = getItems().filter(item => Number.isFinite(embeddedExcess(item.text, target)) || similarName(item.text, target))
+                .sort((x, y) => embeddedExcess(x.text, target) - embeddedExcess(y.text, target))[0];
+              if (close) { focus.anchor = close.text; focus.anchorRemaining = 5; }
+            }
+            status(`Game server HTTP ${code}. Recipe step failed; searching alternatives for ${target} after ${delay() / 1000} seconds.`);
+          } else {
+            status(`Game server HTTP ${code}. Trying another pair after the normal ${delay() / 1000}-second wait.`);
+          }
         } else {
           console.error('Infinity Explorer:', error);
           pause(code ? `Game server error HTTP ${code}. Paused; this does not say whether the word is new. Try again later.` : `Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`);
