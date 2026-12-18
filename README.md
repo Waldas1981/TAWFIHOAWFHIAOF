@@ -1,6 +1,6 @@
 # Infinite Craft Explorer
 
-A paste-in helper for [Infinite Craft](https://neal.fun/infinite-craft/) that uses the game's own crafting function. It reads the current collection, starts exploring automatically, and uses at most one craft at a time with a three-second wait between attempts.
+A paste-in helper for [Infinite Craft](https://neal.fun/infinite-craft/) that uses the game's own crafting function. It reads the current collection, starts exploring automatically, and uses at most one craft at a time with a two-second wait between attempts by default. The **Speed** menu offers Fast (one second) and Gentle (five seconds); the wait starts after each craft completes.
 
 ## Use it
 
@@ -12,11 +12,11 @@ A paste-in helper for [Infinite Craft](https://neal.fun/infinite-craft/) that us
 
 **Find recipe** sends only the target name to the community [Infinite Craft Browser](https://infinibrowser.wiki/) recipe service. If it returns a valid lineage, the helper skips items you already have and crafts the missing steps. If no target recipe is found, it checks Wikipedia for linked topics, looks up recipes for up to three related names, and may craft one related item before exploring toward the target. It uses those linked names and its past attempts as hints, not as proof that a combination will work. The target is sent to Wikipedia and related names may also be sent to Infinite Craft Browser; your collection and save are not sent. It pauses if an ingredient is missing or the game's actual result differs from the recipe. Wikipedia links may be irrelevant, and research may fail if either service blocks browser access. A missing recipe does not mean the item has never been made. Recipe data can be incomplete or outdated, and the game or browser may block cross-site requests, in which case lookup cannot work. The service's privacy policy applies; don't use private information as a target.
 
-**New discoveries** explores untried pairs in your current collection, prioritizing recently discovered and historically productive ingredients while still exploring other combinations. It can find items new to your collection; a worldwide first discovery is reported only when the game says so. Infinite Craft has effectively limitless combinations, so finding *everything* or any first discovery cannot be guaranteed. This is a lightweight heuristic, not a full AI model.
+**New discoveries** explores untried pairs in your current collection, prioritizing recently discovered ingredients and ingredients that have produced new items or first discoveries before while still exploring other combinations. It can find items new to your collection; a worldwide first discovery is reported only when the game says so. Infinite Craft has effectively limitless combinations, so finding *everything* or any first discovery cannot be guaranteed. This is a lightweight heuristic, not a full AI model.
 
 Use **Pause** to stop scheduling new combinations, or **✕** to remove the panel. An already running craft may still finish and be saved. Reloading also removes the panel. **Forget tried pairs** clears the helper's pair history for the current save, not the game's items or learned success rates; recipes already recorded in the game are still skipped during exploration. Browser storage must be available for history and learning to survive a reload. Switching saves requires pasting the script again.
 
-Confirmed “Nothing” results are remembered. Unconfirmed results are not marked as tried; the helper pauses on errors. If the site rate-limits you or the game changes its internal interface, stop and try later; the helper does not bypass protections. It uses undocumented game internals, so it may stop working after an update.
+Confirmed “Nothing” results are remembered. Unconfirmed results are not marked as tried; the helper pauses on errors. If the site rate-limits you, the helper pauses; wait before restarting and consider Gentle speed. If the game changes its internal interface, stop and try later; the helper does not bypass protections. It uses undocumented game internals, so it may stop working after an update.
 
 ## Tests
 

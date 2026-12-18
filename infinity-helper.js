@@ -18,7 +18,7 @@
   try {
     const saved = JSON.parse(localStorage.getItem(learningKey) || '[]');
     if (Array.isArray(saved)) for (const row of saved) {
-      if (Array.isArray(row) && typeof row[0] === 'string' && Number.isFinite(row[1]) && Number.isFinite(row[2]) && row[1] >= 0 && row[2] >= 0 && row[2] <= row[1]) learning.set(row[0], { tries: row[1], hits: row[2] });
+      if (Array.isArray(row) && typeof row[0] === 'string' && Number.isFinite(row[1]) && Number.isFinite(row[2]) && row[1] >= 0 && row[2] >= 0 && row[2] <= row[1]) learning.set(row[0], { tries: row[1], hits: row[2], firsts: Number.isFinite(row[3]) && row[3] >= 0 && row[3] <= row[1] ? row[3] : 0 });
     }
   } catch (_) { /* Learning will remain in memory. */ }
   let tried = new Set();
@@ -38,6 +38,7 @@
     <p style="margin:8px 0">Automatically combines items from your game collection.</p>
     <label>Optional target <input data-field="target" placeholder="e.g. Dragon" style="box-sizing:border-box;width:100%;margin:4px 0 8px;padding:6px"></label>
     <div style="display:flex;gap:6px;margin-bottom:6px"><button data-action="research">Find recipe</button><button data-action="discoveries">New discoveries</button></div><div data-field="research" aria-live="polite" style="color:#cbd5e1;font-size:12px">Find recipe sends your target to Infinite Craft Browser and Wikipedia; related words may also be sent to Infinite Craft Browser.</div>
+    <label style="display:block;margin:6px 0">Speed <select data-field="speed"><option value="2000">Balanced (2 sec)</option><option value="1000">Fast (1 sec)</option><option value="5000">Gentle (5 sec)</option></select></label>
     <div style="display:flex;gap:6px"><button data-action="toggle">▶ Start</button><button data-action="clear" title="Forget tried pairs for this save">Forget tried pairs</button></div>
     <p data-field="status" role="status" style="margin:9px 0">Paused.</p>
     <div data-field="stats" style="color:#cbd5e1"></div><details style="margin-top:6px"><summary>Your collection</summary><div data-field="collection" style="max-height:100px;overflow:auto;overflow-wrap:anywhere"></div></details><div data-field="log" style="margin-top:8px;max-height:150px;overflow:auto;overflow-wrap:anywhere;color:#dbeafe"></div>`;
@@ -65,7 +66,7 @@
   function persist() {
     try {
       localStorage.setItem(storageKey, JSON.stringify([...tried]));
-      localStorage.setItem(learningKey, JSON.stringify([...learning].map(([name, value]) => [name, value.tries, value.hits])));
+      localStorage.setItem(learningKey, JSON.stringify([...learning].map(([name, value]) => [name, value.tries, value.hits, value.firsts])));
     }
     catch (_) { status('Storage unavailable: tried pairs will be forgotten on reload.'); }
   }
@@ -81,11 +82,12 @@
     const matched = queryWords.filter(word => nameSet.has(word)).length;
     return matched / queryWords.length;
   }
-  function learnPair(a, b, isNew) {
+  function learnPair(a, b, isNew, isFirst) {
     for (const name of new Set([a, b])) {
-      const record = learning.get(name) || { tries: 0, hits: 0 };
+      const record = learning.get(name) || { tries: 0, hits: 0, firsts: 0 };
       record.tries++;
       if (isNew) record.hits++;
+      if (isFirst) record.firsts++;
       learning.set(name, record);
     }
   }
@@ -109,7 +111,15 @@
       const a = random(focus), b = random(items);
       if (tried.has(pairKey(a.text, b.text))) continue;
       const targetScore = Math.max(similarities.get(a.text), similarities.get(b.text));
+      // Prefer ingredients with past first discoveries, but smooth the score so
+      // unfamiliar ingredients still get explored; first discoveries are rare.
+      const firstRate = name => {
+        const value = learning.get(name) || { tries: 0, firsts: 0 };
+        return (value.firsts + 0.25) / (value.tries + 5);
+      };
       const score = rate(a.text) + rate(b.text) + targetScore * 3 +
+        (firstRate(a.text) + firstRate(b.text)) * 2 +
+        (a.discovery || b.discovery ? 0.15 : 0) +
         (recentSet.has(a.text) || recentSet.has(b.text) ? 0.2 : 0);
       if (score > bestScore) { best = [a, b]; bestScore = score; }
     }
@@ -156,6 +166,11 @@
     return result;
   };
   window.fetch = wrappedFetch;
+
+  function delay() {
+    const value = Number(field('speed').value);
+    return [1000, 2000, 5000].includes(value) ? value : 2000;
+  }
 
   async function tick() {
     if (!running || closed || busy) return;
@@ -217,19 +232,19 @@
       tried.add(key); count++;
       const name = result && result.text;
       const isNew = name && !items.some(x => x.text === name);
-      learnPair(a.text, b.text, !!isNew);
+      learnPair(a.text, b.text, !!isNew, !!(response && response.first));
       if (isNew) { discoveries++; recent = [name, ...recent.filter(x => x !== name)].slice(0, 30); }
       log(`${a.text} + ${b.text} → ${name ? (result.emoji || '') + ' ' + name : 'Nothing / no result'}${isNew ? ' ✨ new item' : ''}${response && response.first ? ' 🏆 first discovery' : ''}`);
       persist(); stats();
       if (expected && (!name || name.toLowerCase() !== expected.toLowerCase())) pause(`Recipe expected ${expected}, but got ${name || 'Nothing'}. Stopped; recipe may be outdated.`);
       else if (target && name && name.toLowerCase() === target.toLowerCase()) { plan = null; focus = null; pause(`Found ${name}!`); }
-      else if (running) status('Running — waiting 3 seconds before the next combination.');
+      else if (running) status(`Running — waiting ${delay() / 1000} seconds before the next combination.`);
     } catch (error) {
       if (!closed) { console.error('Infinity Explorer:', error); pause(`Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`); }
     } finally {
       activePair = null; responseForPair = null;
       busy = false;
-      if (running && !closed) timer = setTimeout(tick, 3000);
+      if (running && !closed) timer = setTimeout(tick, delay());
     }
   }
   // Recipe service receives only the requested item name, not the save.

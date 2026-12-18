@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const script = fs.readFileSync('infinity-helper.js', 'utf8');
 
 function setup({ fail = false } = {}) {
-  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research'].map(k => [k, {
+  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed'].map(k => [k, {
     textContent: '', value: '', children: [], prepend(line) { this.children.unshift(line); },
   }]));
   const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'discoveries'].map(k => [k, {
@@ -16,12 +16,12 @@ function setup({ fail = false } = {}) {
   const items = [{ id: 1, text: 'Water', emoji: '💧', recipes: [] }, { id: 2, text: 'Fire', emoji: '🔥', recipes: [] }];
   const requests = [];
   const saved = {};
-  let timer;
+  let timer, wait;
   const context = { URL, URLSearchParams, console, alert: assert.fail, confirm: () => true,
     location: { hostname: 'neal.fun', pathname: '/infinite-craft/', href: 'https://neal.fun/infinite-craft/' },
     document: { createElement: type => type === 'div' && !context.made ? (context.made = true, panel) : {}, body: { appendChild() {} } },
     localStorage: { getItem: k => saved[k] || null, setItem: (k, v) => { saved[k] = v; } },
-    setTimeout: fn => { timer = fn; return 1; }, clearTimeout: () => { timer = null; },
+    setTimeout: (fn, ms) => { timer = fn; wait = ms; return 1; }, clearTimeout: () => { timer = null; },
   };
   context.window = context;
   context.fetch = async () => ({ ok: !fail, status: fail ? 429 : 200, clone: () => ({ json: async () => ({ result: 'Steam', isNew: false }) }) });
@@ -31,8 +31,8 @@ function setup({ fail = false } = {}) {
     if (!r.ok) return null;
     const item = { id: 3, text: 'Steam', emoji: '☁️', recipes: [] }; items.push(item); return item;
   } };
-  vm.runInNewContext(script.replace('  function learnPair(a, b, isNew) {', '  window.__testRelevance = relevance;\n  function learnPair(a, b, isNew) {'), context);
-  return { context, fields, buttons, requests, saved, get timer() { return timer; } };
+  vm.runInNewContext(script.replace('  function learnPair(a, b, isNew, isFirst) {', '  window.__testRelevance = relevance;\n  function learnPair(a, b, isNew, isFirst) {'), context);
+  return { context, fields, buttons, requests, saved, get timer() { return timer; }, get wait() { return wait; } };
 }
 
 test('starts automatically, crafts with game API, and displays the updated collection', async () => {
@@ -129,5 +129,20 @@ test('researches a related recipe when the target is unknown and crafts it first
   await new Promise(setImmediate);
   assert.ok(app.requests.length >= 3);
   assert.ok(app.fields.log.children.some(line => /Related item Steam is ready/.test(line.textContent)));
+  app.context.infinityExplorer.close();
+});
+
+
+test('speed setting paces one craft at a time with a one-second minimum', async () => {
+  const app = setup();
+  app.fields.speed.value = '1000';
+  await new Promise(setImmediate);
+  assert.equal(app.wait, 1000);
+  assert.equal(app.requests.length, 1);
+  app.fields.speed.value = '1';
+  app.timer();
+  await new Promise(setImmediate);
+  assert.equal(app.wait, 2000);
+  assert.equal(app.requests.length, 2);
   app.context.infinityExplorer.close();
 });
