@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const script = fs.readFileSync('infinity-helper.js', 'utf8');
 
 function setup({ fail = false, first = false, failCode = 429 } = {}) {
-  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude', 'goal', 'collectionSearch', 'firstAction', 'logFilter', 'researchFocus'].map(k => [k, {
+  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude', 'goal', 'collectionSearch', 'firstAction', 'logFilter', 'researchFocus', 'researchDepth'].map(k => [k, {
     textContent: '', value: '', children: [], listeners: {}, replaceChildren() { this.children = []; }, prepend(line) { this.children.unshift(line); }, addEventListener(type, fn) { this.listeners[type] = fn; },
   }]));
   const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'discoveries', 'export', 'resetLearning', 'clearLog', 'exportCollection', 'step', 'exportLog'].map(k => [k, {
@@ -522,5 +522,35 @@ test('games research focus prioritizes developer and platform relationships', as
   await new Promise(setImmediate);
   assert.deepEqual(lookups, ['Example Game', 'Steam']);
   assert.match(app.fields.research.textContent, /Steam \(developer\)/);
+  app.context.infinityExplorer.close();
+});
+
+
+test('supports 100 additional unique Wikidata relationship hints', () => {
+  const block = script.split('const catalog = [')[1].split('const preferred')[0];
+  const ids = [...block.matchAll(/\['(P[0-9]+)'/g)].map(match => match[1]);
+  assert.equal(ids.length, 142);
+  assert.equal(new Set(ids).size, 142);
+  for (const id of ['P408', 'P404', 'P264', 'P186', 'P54']) assert.ok(ids.includes(id));
+});
+
+test('research depth bounds recipe lookups and includes later hints', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.target.value = 'Example Story';
+  app.fields.researchDepth.value = '5';
+  const original = app.context.fetch;
+  const lookups = [];
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'neal.fun') return original(value);
+    if (url.hostname === 'en.wikipedia.org') return { ok: true, json: async () => ({ query: { pages: [{ links: ['Alpha','Bravo','Charlie','Delta','Echo','Foxtrot'].map(title => ({ title })) }] } }) };
+    lookups.push(url.searchParams.get('id'));
+    return { ok: true, json: async () => ({ steps: [] }) };
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.deepEqual(lookups, ['Example Story', 'Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo']);
   app.context.infinityExplorer.close();
 });

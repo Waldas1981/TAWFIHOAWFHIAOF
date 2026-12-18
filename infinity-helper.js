@@ -62,7 +62,8 @@
       <small>Zero means no limit. Time is measured since the helper opened.</small><br>
       <label>Exclude ingredients from exploration (comma-separated)<input data-field="exclude" placeholder="e.g. Water, Fire" style="box-sizing:border-box;width:100%"></label>
       <button data-action="resetLearning">Reset learning</button> <button data-action="clearLog">Clear log</button>
-      <label>Related research focus <select data-field="researchFocus"><option value="auto">Automatic</option><option value="people">People</option><option value="stories">Stories &amp; characters</option><option value="games">Games &amp; technology</option><option value="music">Music</option><option value="places">Places</option><option value="books">Books</option></select></label><br>
+      <label>Related research focus <select data-field="researchFocus"><option value="auto">Automatic</option><option value="people">People</option><option value="stories">Stories &amp; characters</option><option value="games">Games &amp; technology</option><option value="music">Music</option><option value="places">Places</option><option value="books">Books</option><option value="nature">Nature</option><option value="science">Science &amp; space</option><option value="sports">Sports</option></select></label><br>
+      <label>Related recipe searches <select data-field="researchDepth"><option value="3">3 (balanced)</option><option value="1">1 (light)</option><option value="5">5 (thorough)</option></select></label><br>
       <label>After first discovery <select data-field="firstAction"><option value="continue">Keep going</option><option value="pause">Pause</option></select></label><br>
       <small>Shortcut: Alt+Shift+P pauses or resumes.</small>
     </details>
@@ -506,7 +507,41 @@
               ['P36', 'capital', 'places'], ['P19', 'birthplace', 'people'], ['P27', 'citizenship', 'people'],
               ['P106', 'occupation', 'people'], ['P101', 'field', 'people'], ['P138', 'named after', 'stories'],
               ['P361', 'part of', 'stories'], ['P527', 'has part', 'stories'], ['P31', 'type', 'stories'],
-              ['P279', 'subclass', 'stories'], ['P166', 'award', 'stories'], ['P750', 'distributor', 'stories']
+              ['P279', 'subclass', 'stories'], ['P166', 'award', 'stories'], ['P750', 'distributor', 'stories'],
+              ['P20', 'place of death', 'people'], ['P22', 'father', 'people'], ['P25', 'mother', 'people'],
+              ['P26', 'spouse', 'people'], ['P37', 'official language', 'places'], ['P38', 'currency', 'places'],
+              ['P39', 'position held', 'people'], ['P40', 'child', 'people'], ['P47', 'neighbor', 'places'],
+              ['P53', 'family', 'people'], ['P54', 'sports team', 'sports'], ['P59', 'constellation', 'science'],
+              ['P61', 'discoverer or inventor', 'science'], ['P65', 'discovery site', 'science'], ['P66', 'ancestral home', 'people'],
+              ['P69', 'education', 'people'], ['P84', 'architect', 'places'], ['P85', 'anthem', 'music'],
+              ['P87', 'librettist', 'music'], ['P88', 'commissioned by', 'stories'], ['P97', 'title', 'people'],
+              ['P98', 'editor', 'books'], ['P103', 'native language', 'people'], ['P108', 'employer', 'people'],
+              ['P110', 'illustrator', 'books'], ['P112', 'founder', 'people'], ['P115', 'home venue', 'sports'],
+              ['P118', 'league', 'sports'], ['P119', 'burial place', 'people'], ['P121', 'item operated', 'games'],
+              ['P122', 'form of government', 'places'], ['P126', 'maintained by', 'games'], ['P127', 'owner', 'games'],
+              ['P129', 'interacts with', 'science'], ['P135', 'artistic movement', 'stories'], ['P137', 'operator', 'games'],
+              ['P140', 'religion', 'people'], ['P141', 'conservation status', 'nature'], ['P149', 'architectural style', 'places'],
+              ['P150', 'subdivision', 'places'], ['P159', 'headquarters', 'places'], ['P169', 'chief executive', 'people'],
+              ['P171', 'parent taxon', 'nature'], ['P180', 'depicts', 'stories'], ['P183', 'endemic to', 'nature'],
+              ['P184', 'doctoral advisor', 'science'], ['P185', 'doctoral student', 'science'], ['P186', 'made from', 'science'],
+              ['P189', 'location of discovery', 'science'], ['P190', 'sister city', 'places'], ['P193', 'building contractor', 'places'],
+              ['P195', 'collection', 'stories'], ['P196', 'minor planet group', 'science'], ['P199', 'organizational division', 'games'],
+              ['P200', 'inflow', 'nature'], ['P201', 'outflow', 'nature'], ['P205', 'basin country', 'nature'],
+              ['P206', 'near body of water', 'nature'], ['P237', 'coat of arms', 'places'], ['P241', 'military branch', 'people'],
+              ['P263', 'official residence', 'places'], ['P264', 'record label', 'music'], ['P275', 'license', 'games'],
+              ['P282', 'writing system', 'books'], ['P286', 'head coach', 'sports'], ['P287', 'designer', 'games'],
+              ['P291', 'publication place', 'books'], ['P344', 'cinematographer', 'people'], ['P355', 'child organization', 'games'],
+              ['P358', 'discography', 'music'], ['P360', 'list topic', 'stories'], ['P366', 'use', 'science'],
+              ['P371', 'presenter', 'people'], ['P375', 'launch vehicle', 'science'], ['P376', 'astronomical location', 'science'],
+              ['P397', 'parent astronomical body', 'science'], ['P398', 'child astronomical body', 'science'], ['P399', 'astronomical companion', 'science'],
+              ['P403', 'watercourse mouth', 'nature'], ['P404', 'game mode', 'games'], ['P405', 'taxon author', 'nature'],
+              ['P406', 'soundtrack release', 'music'], ['P408', 'software engine', 'games'], ['P412', 'voice type', 'music'],
+              ['P413', 'team position', 'sports'], ['P414', 'stock exchange', 'games'], ['P417', 'patron saint', 'places'],
+              ['P418', 'badge or sigil', 'stories'], ['P421', 'time zone', 'places'], ['P425', 'occupation field', 'people'],
+              ['P427', 'taxonomic type', 'nature'], ['P488', 'chairperson', 'people'], ['P500', 'exclave of', 'places'],
+              ['P501', 'enclave within', 'places'], ['P512', 'academic degree', 'people'], ['P516', 'powered by', 'science'],
+              ['P520', 'armament', 'games'], ['P551', 'residence', 'people'], ['P607', 'conflict', 'stories'],
+              ['P608', 'exhibition', 'stories'],
             ];
             const preferred = field('researchFocus').value;
             const properties = catalog.slice().sort((a, b) => (b[2] === preferred) - (a[2] === preferred));
@@ -555,8 +590,10 @@
         const terms = [...new Set(candidates.filter(name => typeof name === 'string' && name.length <= 60 &&
           !name.includes('(') && name.toLowerCase() !== target.toLowerCase()))].slice(0, 12);
         focus = { target, terms };
-        // At most three community lookups, and never look up the same item twice.
-        for (const name of (recipeUnavailable ? [] : [...new Set(terms.filter(name => !have.has(name.toLowerCase())))].slice(0, 3))) {
+        // Keep community requests bounded even in thorough mode.
+        const configuredDepth = Number(field('researchDepth').value);
+        const depth = [1, 3, 5].includes(configuredDepth) ? configuredDepth : 3;
+        for (const name of (recipeUnavailable ? [] : [...new Set(terms.filter(name => !have.has(name.toLowerCase())))].slice(0, depth))) {
           let relatedSteps;
           try { relatedSteps = await recipeFor(name); } catch (_) { recipeUnavailable = true; break; }
           if (closed || version !== researchVersion) return;
@@ -645,7 +682,7 @@
   function close() { closed = true; pause(); document.removeEventListener('keydown', onKey); if (window.fetch === wrappedFetch) window.fetch = originalFetch; panel.remove(); if (window.infinityExplorer === api) delete window.infinityExplorer; }
   button('close').onclick = close;
   // Save only helper controls, not the target or collection, separately per save.
-  const settingsFields = ['speed', 'goal', 'researchFocus', 'firstAction', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude'];
+  const settingsFields = ['speed', 'goal', 'researchFocus', 'researchDepth', 'firstAction', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude'];
   try {
     const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}');
     for (const name of settingsFields) {
@@ -653,8 +690,9 @@
       if (typeof value !== 'string' || value.length > 500) continue;
       if (name === 'speed' && !['1000', '2000', '5000'].includes(value)) continue;
       if (name === 'goal' && !['balanced', 'first', 'new'].includes(value)) continue;
+      if (name === 'researchDepth' && !['1', '3', '5'].includes(value)) continue;
       if (name === 'firstAction' && !['continue', 'pause'].includes(value)) continue;
-      if (name === 'researchFocus' && !['auto', 'people', 'stories', 'games', 'music', 'places', 'books'].includes(value)) continue;
+      if (name === 'researchFocus' && !['auto', 'people', 'stories', 'games', 'music', 'places', 'books', 'nature', 'science', 'sports'].includes(value)) continue;
       if (name.startsWith('max') && value !== '' && (!Number.isFinite(Number(value)) || Number(value) < 0)) continue;
       field(name).value = value;
     }
