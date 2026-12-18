@@ -44,7 +44,7 @@
   let dryStreak = 0, singleStep = false, retry = null;
   let sessionLog = [];
   const sessionStarted = Date.now();
-  let plan = null, focus = null;
+  let plan = null, focus = null, choiceReason = '';
   let researchVersion = 0, searching = false;
   const panel = document.createElement('div');
   panel.id = 'infinity-explorer-panel';
@@ -178,6 +178,7 @@
     return Math.min(0.8, 0.18 * Math.sqrt(Math.log(total + 2) / (tries + 1)));
   }
   function choose(items, target) {
+    choiceReason = '';
     const random = list => list[Math.floor(Math.random() * list.length)];
     const recentSet = new Set(recent);
     const hints = focus && focus.target.toLowerCase() === target.toLowerCase() ? focus.terms : [];
@@ -192,6 +193,22 @@
       const value = learning.get(name) || { tries: 0, hits: 0 };
       return (value.hits + 1) / (value.tries + 2) + confidenceBonus(value.tries, totalTrials); // smooth rewards and explore uncertainty
     };
+    // If distinct meaningful words of the target already exist in the save,
+    // try joining them before falling back to broad exploration. This is a
+    // hypothesis, not a known recipe; only the real game can confirm it.
+    const generic = new Set(['the', 'and', 'with', 'from', 'movie', 'film', 'series', 'game', 'part']);
+    const targetWords = [...new Set(words(target).filter(word => word.length >= 4 && !generic.has(word)))];
+    if (targetWords.length >= 2) {
+      const parts = items.map(item => ({ item, matched: new Set(words(item.text).filter(word => targetWords.includes(word))) }))
+        .filter(row => row.matched.size).slice(0, 40);
+      const choices = [];
+      for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
+        const a = parts[i], b = parts[j];
+        if ([...a.matched].some(word => !b.matched.has(word)) && [...b.matched].some(word => !a.matched.has(word)) &&
+            !tried.has(pairKey(a.item.text, b.item.text))) choices.push([a.item, b.item]);
+      }
+      if (choices.length) { choiceReason = 'Trying different words from your target'; return random(choices); }
+    }
     // After crafting a related item, deliberately test it with other owned
     // ingredients rather than immediately moving on to unrelated pairs.
     const anchor = target && focus && focus.anchorRemaining > 0 && items.find(i => i.text === focus.anchor);
@@ -199,6 +216,7 @@
       const options = items.filter(item => !tried.has(pairKey(anchor.text, item.text)));
       if (options.length) {
         options.sort((a, b) => (similarities.get(b.text) + rate(b.text)) - (similarities.get(a.text) + rate(a.text)));
+        choiceReason = 'Combining a related item with your collection';
         return [anchor, options[Math.floor(Math.random() * Math.min(options.length, 5))]];
       }
       focus.anchorRemaining = 0;
@@ -348,7 +366,7 @@
       else retry = null;
     }
     const [a, b] = pair;
-    status(`Trying ${a.text} + ${b.text}…`);
+    status(`${!plan && choiceReason ? choiceReason + ': ' : 'Trying '}${a.text} + ${b.text}…`);
     busy = true;
     try {
       // Use the visible game's craft method when available, otherwise its save API.

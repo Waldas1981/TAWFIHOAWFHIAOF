@@ -474,3 +474,20 @@ test('finds a similar named item, crafts it, then combines that item', async () 
   assert.equal(app.requests[2][0], 'Dragon');
   app.context.infinityExplorer.close();
 });
+
+test('target exploration first combines owned ingredients matching different target words', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.context.IC.getItems().push({ id: 41, text: 'Dragon', emoji: '', recipes: [] }, { id: 42, text: 'Wizard', emoji: '', recipes: [] });
+  app.fields.target.value = 'Dragon Wizard';
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    if (new URL(value).hostname === 'neal.fun') return original(value);
+    throw new Error('research offline');
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.deepEqual([...app.requests[1]].sort(), ['Dragon', 'Wizard']);
+  app.context.infinityExplorer.close();
+});
