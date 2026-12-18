@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const script = fs.readFileSync('infinity-helper.js', 'utf8');
 
 function setup({ fail = false, first = false, failCode = 429 } = {}) {
-  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude', 'goal', 'collectionSearch', 'firstAction', 'logFilter', 'researchFocus', 'researchDepth'].map(k => [k, {
+  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude', 'goal', 'collectionSearch', 'firstAction', 'logFilter', 'researchFocus', 'researchDepth', 'serverErrorAction'].map(k => [k, {
     textContent: '', value: '', children: [], listeners: {}, replaceChildren() { this.children = []; }, prepend(line) { this.children.unshift(line); }, addEventListener(type, fn) { this.listeners[type] = fn; },
   }]));
   const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'discoveries', 'export', 'resetLearning', 'clearLog', 'exportCollection', 'step', 'exportLog'].map(k => [k, {
@@ -55,7 +55,7 @@ test('starts automatically, crafts with game API, and displays the updated colle
 test('pauses on a server error without remembering the pair', async () => {
   const app = setup({ fail: true });
   await new Promise(setImmediate);
-  assert.match(app.fields.status.textContent, /failed/i);
+  assert.match(app.fields.status.textContent, /server error/i);
   assert.equal(Object.keys(app.saved).length, 0);
   assert.equal(app.timer, null);
   app.context.infinityExplorer.close();
@@ -330,6 +330,7 @@ test('pause after first discovery and export filtered session activity', async (
 
 test('server 500 retries the same pair twice with backoff then pauses without marking it', async () => {
   const app = setup({ fail: true, failCode: 500 });
+  app.fields.serverErrorAction.value = 'pause';
   await new Promise(setImmediate);
   assert.equal(app.wait, 10000);
   assert.match(app.fields.status.textContent, /Retrying/);
@@ -552,5 +553,24 @@ test('research depth bounds recipe lookups and includes later hints', async () =
   await app.buttons.research.onclick();
   await new Promise(setImmediate);
   assert.deepEqual(lookups, ['Example Story', 'Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo']);
+  app.context.infinityExplorer.close();
+});
+
+
+test('after repeated 500s, exploration briefly skips the failed pair then stops if another fails', async () => {
+  const app = setup({ fail: true, failCode: 500 });
+  await new Promise(setImmediate);
+  app.timer(); await new Promise(setImmediate);
+  app.timer(); await new Promise(setImmediate);
+  assert.match(app.fields.status.textContent, /set aside for 10 minutes/);
+  assert.equal(app.wait, 30000);
+  assert.equal(app.saved['infinity-explorer-pairs-v1-0'], undefined);
+  app.timer(); await new Promise(setImmediate);
+  assert.notDeepEqual([...app.requests[3]].sort(), [...app.requests[0]].sort());
+  app.timer(); await new Promise(setImmediate);
+  app.timer(); await new Promise(setImmediate);
+  assert.match(app.fields.status.textContent, /Paused/);
+  assert.equal(app.requests.length, 6);
+  assert.equal(app.saved['infinity-explorer-pairs-v1-0'], undefined);
   app.context.infinityExplorer.close();
 });

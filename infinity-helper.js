@@ -41,7 +41,8 @@
   const pairKey = (a, b) => JSON.stringify([a, b].sort());
   let running = false, closed = false, busy = false, timer = null, count = 0, newItems = 0, firstDiscoveries = 0;
   let recent = [];
-  let dryStreak = 0, singleStep = false, retry = null;
+  let dryStreak = 0, singleStep = false, retry = null, consecutiveServerFailures = 0;
+  const temporarilyBlocked = new Map();
   let sessionLog = [];
   const sessionStarted = Date.now();
   let plan = null, focus = null, choiceReason = '';
@@ -64,6 +65,7 @@
       <button data-action="resetLearning">Reset learning</button> <button data-action="clearLog">Clear log</button>
       <label>Related research focus <select data-field="researchFocus"><option value="auto">Automatic</option><option value="people">People</option><option value="stories">Stories &amp; characters</option><option value="games">Games &amp; technology</option><option value="music">Music</option><option value="places">Places</option><option value="books">Books</option><option value="nature">Nature</option><option value="science">Science &amp; space</option><option value="sports">Sports</option></select></label><br>
       <label>Related recipe searches <select data-field="researchDepth"><option value="3">3 (balanced)</option><option value="1">1 (light)</option><option value="5">5 (thorough)</option></select></label><br>
+      <label>After repeated server errors <select data-field="serverErrorAction"><option value="skip">Try another pair once</option><option value="pause">Pause</option></select></label><br>
       <label>After first discovery <select data-field="firstAction"><option value="continue">Keep going</option><option value="pause">Pause</option></select></label><br>
       <small>Shortcut: Alt+Shift+P pauses or resumes.</small>
     </details>
@@ -179,6 +181,11 @@
   function confidenceBonus(tries, total) {
     return Math.min(0.8, 0.18 * Math.sqrt(Math.log(total + 2) / (tries + 1)));
   }
+  function unavailablePair(a, b) {
+    const key = pairKey(a, b), until = temporarilyBlocked.get(key);
+    if (until && until <= Date.now()) temporarilyBlocked.delete(key);
+    return tried.has(key) || temporarilyBlocked.has(key);
+  }
   function choose(items, target) {
     choiceReason = '';
     const random = list => list[Math.floor(Math.random() * list.length)];
@@ -207,7 +214,7 @@
       for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
         const a = parts[i], b = parts[j];
         if ([...a.matched].some(word => !b.matched.has(word)) && [...b.matched].some(word => !a.matched.has(word)) &&
-            !tried.has(pairKey(a.item.text, b.item.text))) choices.push([a.item, b.item]);
+            !unavailablePair(a.item.text, b.item.text)) choices.push([a.item, b.item]);
       }
       if (choices.length) { choiceReason = 'Trying different words from your target'; return random(choices); }
     }
@@ -215,7 +222,7 @@
     // ingredients rather than immediately moving on to unrelated pairs.
     const anchor = target && focus && focus.anchorRemaining > 0 && items.find(i => i.text === focus.anchor);
     if (anchor) {
-      const options = items.filter(item => !tried.has(pairKey(anchor.text, item.text)));
+      const options = items.filter(item => !unavailablePair(anchor.text, item.text));
       if (options.length) {
         options.sort((a, b) => (similarities.get(b.text) + rate(b.text)) - (similarities.get(a.text) + rate(a.text)));
         choiceReason = 'Combining a related item with your collection';
@@ -229,7 +236,7 @@
       const focus = roll < 0.35 && matches.length ? matches :
         roll < 0.45 && unusual.length ? unusual : roll < 0.7 && fresh.length ? fresh : items;
       const a = random(focus), b = random(items);
-      if (tried.has(pairKey(a.text, b.text))) continue;
+      if (unavailablePair(a.text, b.text)) continue;
       const targetScore = Math.max(similarities.get(a.text), similarities.get(b.text));
       // Prefer ingredients with past first discoveries, but smooth the score so
       // unfamiliar ingredients still get explored; first discoveries are rare.
@@ -250,7 +257,7 @@
     if (best) return best;
     // Fall back to a complete sweep when random sampling misses remaining pairs.
     for (let i = 0; i < items.length; i++) for (let j = i; j < items.length; j++) {
-      if (!tried.has(pairKey(items[i].text, items[j].text))) return [items[i], items[j]];
+      if (!unavailablePair(items[i].text, items[j].text)) return [items[i], items[j]];
     }
     return null;
   }
@@ -356,7 +363,7 @@
       const pool = items.filter(item => !excluded.has(item.text.toLowerCase()));
       if (!pool.length) { pause('No ingredients available after exclusions.'); return; }
       pair = choose(pool, target);
-      if (!pair) { pause('All allowed pairs in this collection have been tried.'); return; }
+      if (!pair) { pause(temporarilyBlocked.size ? 'No allowed pairs available right now; failed pairs will be available later.' : 'All allowed pairs in this collection have been tried.'); return; }
     }
     if (retry) {
       const available = new Map(items.map(item => [item.text, item]));
@@ -370,6 +377,7 @@
     const [a, b] = pair;
     status(`${!plan && choiceReason ? choiceReason + ': ' : 'Trying '}${a.text} + ${b.text}…`);
     busy = true;
+    let cooldown = 0;
     try {
       // Use the visible game's craft method when available, otherwise its save API.
       activePair = pairKey(a.text, b.text);
@@ -385,7 +393,7 @@
       if (!result && (!response || response.name !== 'Nothing')) {
         throw new Error('No confirmed result from the game; the pair was not marked as tried.');
       }
-      retry = null;
+      retry = null; consecutiveServerFailures = 0;
       if (!plan && focus && focus.anchorRemaining > 0 && (a.text === focus.anchor || b.text === focus.anchor)) focus.anchorRemaining--;
       const key = pairKey(a.text, b.text);
       tried.add(key); count++;
@@ -418,15 +426,23 @@
           retry = { a: a.text, b: b.text, target, expected, attempts: attempts + 1 };
           const wait = retry.attempts === 1 ? 10 : 30;
           status(`Game server HTTP ${code}. Retrying this pair in ${wait} seconds (${retry.attempts}/2).`);
+        } else if (running && !singleStep && !plan && [500, 502, 503, 504].includes(code) &&
+                   field('serverErrorAction').value !== 'pause' && consecutiveServerFailures === 0) {
+          // Do not record a server failure as Nothing or a tried pair. Avoid
+          // hammering an unhealthy service: cooldown, one alternative, then stop.
+          temporarilyBlocked.set(pairKey(a.text, b.text), Date.now() + 10 * 60000);
+          consecutiveServerFailures++;
+          retry = null; cooldown = 30000;
+          status(`Game server HTTP ${code}. Pair set aside for 10 minutes; trying another after 30 seconds. Repeated failures will pause.`);
         } else {
           console.error('Infinity Explorer:', error);
-          pause(`Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`);
+          pause(code ? `Game server error HTTP ${code}. Paused; this does not say whether the word is new. Try again later.` : `Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`);
         }
       }
     } finally {
       activePair = null; responseForPair = null;
       busy = false; singleStep = false;
-      if (running && !closed) timer = setTimeout(tick, retry ? (retry.attempts === 1 ? 10000 : 30000) : delay());
+      if (running && !closed) timer = setTimeout(tick, cooldown || (retry ? (retry.attempts === 1 ? 10000 : 30000) : delay()));
     }
   }
   // Recipe service receives only the requested item name, not the save.
@@ -682,7 +698,7 @@
   function close() { closed = true; pause(); document.removeEventListener('keydown', onKey); if (window.fetch === wrappedFetch) window.fetch = originalFetch; panel.remove(); if (window.infinityExplorer === api) delete window.infinityExplorer; }
   button('close').onclick = close;
   // Save only helper controls, not the target or collection, separately per save.
-  const settingsFields = ['speed', 'goal', 'researchFocus', 'researchDepth', 'firstAction', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude'];
+  const settingsFields = ['speed', 'goal', 'researchFocus', 'researchDepth', 'firstAction', 'serverErrorAction', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude'];
   try {
     const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}');
     for (const name of settingsFields) {
@@ -690,6 +706,7 @@
       if (typeof value !== 'string' || value.length > 500) continue;
       if (name === 'speed' && !['1000', '2000', '5000'].includes(value)) continue;
       if (name === 'goal' && !['balanced', 'first', 'new'].includes(value)) continue;
+      if (name === 'serverErrorAction' && !['skip', 'pause'].includes(value)) continue;
       if (name === 'researchDepth' && !['1', '3', '5'].includes(value)) continue;
       if (name === 'firstAction' && !['continue', 'pause'].includes(value)) continue;
       if (name === 'researchFocus' && !['auto', 'people', 'stories', 'games', 'music', 'places', 'books', 'nature', 'science', 'sports'].includes(value)) continue;
