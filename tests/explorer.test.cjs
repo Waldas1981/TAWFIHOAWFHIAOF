@@ -579,3 +579,67 @@ test('uses a close item already owned even when research services are unavailabl
   assert.equal(app.requests[1][0], 'Dragon');
   app.context.infinityExplorer.close();
 });
+
+test('uses an owned longer name containing the target to try for the exact word', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.context.IC.getItems().push({ id: 50, text: 'Super Mario', emoji: '', recipes: [] });
+  app.fields.target.value = 'Mario';
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    if (new URL(value).hostname === 'neal.fun') return original(value);
+    throw new Error('offline');
+  };
+  app.context.IC.craft = async (a, b) => {
+    app.requests.push([a, b]);
+    const item = { id: 51, text: 'Mario', emoji: '', recipes: [] };
+    app.context.IC.getItems().push(item);
+    return item;
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.equal(app.requests[1][0], 'Super Mario');
+  assert.match(app.fields.status.textContent, /Found Mario/);
+  app.context.infinityExplorer.close();
+});
+
+test('moves to a result containing fewer extra words before trying again', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.context.IC.getItems().push({ id: 50, text: 'Super Mario Plus', emoji: '', recipes: [] });
+  app.fields.target.value = 'Mario';
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    if (new URL(value).hostname === 'neal.fun') return original(value);
+    throw new Error('offline');
+  };
+  app.context.IC.craft = async (a, b) => {
+    app.requests.push([a, b]);
+    const name = app.requests.length === 2 ? 'Super Mario' : 'Mario Deluxe';
+    const item = { id: 51 + app.requests.length, text: name, emoji: '', recipes: [] };
+    app.context.IC.getItems().push(item);
+    return item;
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.equal(app.requests[1][0], 'Super Mario Plus');
+  app.timer(); await new Promise(setImmediate);
+  assert.equal(app.requests[2][0], 'Super Mario');
+  app.context.infinityExplorer.close();
+});
+
+test('finds even short target words inside whole words, not unrelated substrings', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.context.IC.getItems().push({ id: 60, text: 'Caterpillar', emoji: '', recipes: [] }, { id: 61, text: 'Super Cat', emoji: '', recipes: [] });
+  app.fields.target.value = 'Cat';
+  const original = app.context.fetch;
+  app.context.fetch = async value => { if (new URL(value).hostname === 'neal.fun') return original(value); throw new Error('offline'); };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.equal(app.requests[1][0], 'Super Cat');
+  app.context.infinityExplorer.close();
+});

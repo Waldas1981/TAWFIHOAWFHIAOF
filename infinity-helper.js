@@ -127,6 +127,16 @@
     const matched = queryWords.filter(word => nameSet.has(word)).length;
     return matched / queryWords.length;
   }
+  function embeddedExcess(name, target) {
+    // Only whole, consecutive target words count; do not treat "cat" inside
+    // "caterpillar" as a match. Lower is closer; Infinity means no match.
+    const nameWords = words(name), targetWords = words(target);
+    if (!targetWords.length || nameWords.length <= targetWords.length) return Infinity;
+    for (let i = 0; i <= nameWords.length - targetWords.length; i++) {
+      if (targetWords.every((word, offset) => nameWords[i + offset] === word)) return nameWords.length - targetWords.length;
+    }
+    return Infinity;
+  }
   function similarName(candidate, target) {
     const a = words(candidate), b = words(target);
     if (!a.length || !b.length || candidate.toLowerCase() === target.toLowerCase()) return false;
@@ -223,8 +233,11 @@
     if (anchor) {
       const options = items.filter(item => !unavailablePair(anchor.text, item.text));
       if (options.length) {
-        options.sort((a, b) => (similarities.get(b.text) + rate(b.text)) - (similarities.get(a.text) + rate(a.text)));
-        choiceReason = 'Combining a related item with your collection';
+        const trimMode = Number.isFinite(embeddedExcess(anchor.text, target));
+        const modifiers = new Set(['water', 'fire', 'earth', 'wind', 'remove', 'delete', 'clean', 'subtract', 'undo']);
+        const bonus = item => trimMode && modifiers.has(item.text.toLowerCase()) ? 2 : 0;
+        options.sort((a, b) => (bonus(b) + similarities.get(b.text) + rate(b.text)) - (bonus(a) + similarities.get(a.text) + rate(a.text)));
+        choiceReason = trimMode ? 'Trying to remove extra words' : 'Combining a related item with your collection';
         return [anchor, options[Math.floor(Math.random() * Math.min(options.length, 5))]];
       }
       focus.anchorRemaining = 0;
@@ -397,6 +410,13 @@
       }
       dryStreak = isNew ? 0 : dryStreak + 1;
       if (isNew) { newItems++; recent = [name, ...recent.filter(x => x !== name)].slice(0, 30); }
+      // If the game produced a closer name that still contains the target,
+      // explore from that new item instead of repeatedly using the older one.
+      if (!plan && focus && focus.anchor && name &&
+          embeddedExcess(name, target) < embeddedExcess(focus.anchor, target)) {
+        focus.anchor = name; focus.anchorRemaining = 5;
+        log(`Closer name found: ${name}. Trying it next.`);
+      }
       log(`${a.text} + ${b.text} → ${name ? (result.emoji || '') + ' ' + name : 'Nothing / no result'}${isNew ? ' ✨ new item' : ''}${isFirst ? ' 🏆 first discovery' : ''}`, isFirst ? 'first' : isNew ? 'new' : !name ? 'nothing' : 'other');
       persist(); stats();
       if (expected && (!name || name.toLowerCase() !== expected.toLowerCase())) pause(`Recipe expected ${expected}, but got ${name || 'Nothing'}. Stopped; recipe may be outdated.`);
@@ -592,8 +612,12 @@
         // Prefer a close item already in the player's collection. This also
         // works when the external research services cannot be reached.
         const excluded = new Set(field('exclude').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean));
-        const localMatches = getItems().filter(item => !excluded.has(item.text.toLowerCase()) && similarName(item.text, target));
-        localMatches.sort((a, b) => relevance(b.text, target) - relevance(a.text, target));
+        const localMatches = getItems().filter(item => !excluded.has(item.text.toLowerCase()) && (Number.isFinite(embeddedExcess(item.text, target)) || similarName(item.text, target)));
+        localMatches.sort((a, b) => {
+          const aExtra = embeddedExcess(a.text, target), bExtra = embeddedExcess(b.text, target);
+          if (Number.isFinite(aExtra) || Number.isFinite(bExtra)) return aExtra - bExtra;
+          return relevance(b.text, target) - relevance(a.text, target);
+        });
         const localSimilar = localMatches[0] || null;
         // Keep community requests bounded even in thorough mode.
         const configuredDepth = Number(field('researchDepth').value);
