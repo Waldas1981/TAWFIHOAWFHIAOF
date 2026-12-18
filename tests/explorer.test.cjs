@@ -328,21 +328,12 @@ test('pause after first discovery and export filtered session activity', async (
 });
 
 
-test('server 500 retries the same pair twice with backoff then pauses without marking it', async () => {
+test('server 500 pauses immediately when the pause setting is selected', async () => {
   const app = setup({ fail: true, failCode: 500 });
   app.fields.serverErrorAction.value = 'pause';
   await new Promise(setImmediate);
-  assert.equal(app.wait, 10000);
-  assert.match(app.fields.status.textContent, /Retrying/);
-  app.timer();
-  await new Promise(setImmediate);
-  assert.equal(app.wait, 30000);
-  app.timer();
-  await new Promise(setImmediate);
   assert.match(app.fields.status.textContent, /Paused/);
-  assert.equal(app.requests.length, 3);
-  assert.deepEqual(app.requests[1], app.requests[0]);
-  assert.deepEqual(app.requests[2], app.requests[0]);
+  assert.equal(app.requests.length, 1);
   assert.equal(app.saved['infinity-explorer-pairs-v1-0'], undefined);
   app.context.infinityExplorer.close();
 });
@@ -557,20 +548,16 @@ test('research depth bounds recipe lookups and includes later hints', async () =
 });
 
 
-test('after repeated 500s, exploration briefly skips the failed pair then stops if another fails', async () => {
+test('server 500 moves to a different pair after the normal wait, then pauses on another failure', async () => {
   const app = setup({ fail: true, failCode: 500 });
   await new Promise(setImmediate);
-  app.timer(); await new Promise(setImmediate);
-  app.timer(); await new Promise(setImmediate);
-  assert.match(app.fields.status.textContent, /set aside for 10 minutes/);
-  assert.equal(app.wait, 30000);
+  assert.match(app.fields.status.textContent, /Trying another pair/);
+  assert.equal(app.wait, 1000);
   assert.equal(app.saved['infinity-explorer-pairs-v1-0'], undefined);
   app.timer(); await new Promise(setImmediate);
-  assert.notDeepEqual([...app.requests[3]].sort(), [...app.requests[0]].sort());
-  app.timer(); await new Promise(setImmediate);
-  app.timer(); await new Promise(setImmediate);
+  assert.notDeepEqual([...app.requests[1]].sort(), [...app.requests[0]].sort());
   assert.match(app.fields.status.textContent, /Paused/);
-  assert.equal(app.requests.length, 6);
+  assert.equal(app.requests.length, 2);
   assert.equal(app.saved['infinity-explorer-pairs-v1-0'], undefined);
   app.context.infinityExplorer.close();
 });

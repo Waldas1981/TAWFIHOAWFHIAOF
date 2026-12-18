@@ -41,7 +41,7 @@
   const pairKey = (a, b) => JSON.stringify([a, b].sort());
   let running = false, closed = false, busy = false, timer = null, count = 0, newItems = 0, firstDiscoveries = 0;
   let recent = [];
-  let dryStreak = 0, singleStep = false, retry = null, consecutiveServerFailures = 0;
+  let dryStreak = 0, singleStep = false, consecutiveServerFailures = 0;
   const temporarilyBlocked = new Map();
   let sessionLog = [];
   const sessionStarted = Date.now();
@@ -65,7 +65,7 @@
       <button data-action="resetLearning">Reset learning</button> <button data-action="clearLog">Clear log</button>
       <label>Related research focus <select data-field="researchFocus"><option value="auto">Automatic</option><option value="people">People</option><option value="stories">Stories &amp; characters</option><option value="games">Games &amp; technology</option><option value="music">Music</option><option value="places">Places</option><option value="books">Books</option><option value="nature">Nature</option><option value="science">Science &amp; space</option><option value="sports">Sports</option></select></label><br>
       <label>Related recipe searches <select data-field="researchDepth"><option value="3">3 (balanced)</option><option value="1">1 (light)</option><option value="5">5 (thorough)</option></select></label><br>
-      <label>After repeated server errors <select data-field="serverErrorAction"><option value="skip">Try another pair once</option><option value="pause">Pause</option></select></label><br>
+      <label>On server error <select data-field="serverErrorAction"><option value="skip">Try another pair once</option><option value="pause">Pause</option></select></label><br>
       <label>After first discovery <select data-field="firstAction"><option value="continue">Keep going</option><option value="pause">Pause</option></select></label><br>
       <small>Shortcut: Alt+Shift+P pauses or resumes.</small>
     </details>
@@ -103,7 +103,6 @@
   }
   function pause(message = 'Paused.') {
     running = false;
-    retry = null;
     clearTimeout(timer);
     button('toggle').textContent = '▶ Start';
     status(message);
@@ -365,19 +364,9 @@
       pair = choose(pool, target);
       if (!pair) { pause(temporarilyBlocked.size ? 'No allowed pairs available right now; failed pairs will be available later.' : 'All allowed pairs in this collection have been tried.'); return; }
     }
-    if (retry) {
-      const available = new Map(items.map(item => [item.text, item]));
-      const exclusions = new Set(field('exclude').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean));
-      const sameContext = retry.target === target && retry.expected === expected &&
-        available.has(retry.a) && available.has(retry.b) &&
-        (plan || (!exclusions.has(retry.a.toLowerCase()) && !exclusions.has(retry.b.toLowerCase())));
-      if (sameContext) pair = [available.get(retry.a), available.get(retry.b)];
-      else retry = null;
-    }
     const [a, b] = pair;
     status(`${!plan && choiceReason ? choiceReason + ': ' : 'Trying '}${a.text} + ${b.text}…`);
     busy = true;
-    let cooldown = 0;
     try {
       // Use the visible game's craft method when available, otherwise its save API.
       activePair = pairKey(a.text, b.text);
@@ -393,7 +382,7 @@
       if (!result && (!response || response.name !== 'Nothing')) {
         throw new Error('No confirmed result from the game; the pair was not marked as tried.');
       }
-      retry = null; consecutiveServerFailures = 0;
+      consecutiveServerFailures = 0;
       if (!plan && focus && focus.anchorRemaining > 0 && (a.text === focus.anchor || b.text === focus.anchor)) focus.anchorRemaining--;
       const key = pairKey(a.text, b.text);
       tried.add(key); count++;
@@ -421,19 +410,13 @@
         const observed = responseForPair ? await responseForPair : null;
         if (closed) return;
         const code = error.status || (observed && observed.status);
-        const attempts = retry ? retry.attempts : 0;
-        if (running && !singleStep && [500, 502, 503, 504].includes(code) && attempts < 2) {
-          retry = { a: a.text, b: b.text, target, expected, attempts: attempts + 1 };
-          const wait = retry.attempts === 1 ? 10 : 30;
-          status(`Game server HTTP ${code}. Retrying this pair in ${wait} seconds (${retry.attempts}/2).`);
-        } else if (running && !singleStep && !plan && [500, 502, 503, 504].includes(code) &&
-                   field('serverErrorAction').value !== 'pause' && consecutiveServerFailures === 0) {
-          // Do not record a server failure as Nothing or a tried pair. Avoid
-          // hammering an unhealthy service: cooldown, one alternative, then stop.
+        if (running && !singleStep && !plan && [500, 502, 503, 504].includes(code) &&
+            field('serverErrorAction').value !== 'pause' && consecutiveServerFailures === 0) {
+          // A server failure is not Nothing and is not saved as a tried pair.
+          // Set it aside temporarily; stop if the next pair fails as well.
           temporarilyBlocked.set(pairKey(a.text, b.text), Date.now() + 10 * 60000);
           consecutiveServerFailures++;
-          retry = null; cooldown = 30000;
-          status(`Game server HTTP ${code}. Pair set aside for 10 minutes; trying another after 30 seconds. Repeated failures will pause.`);
+          status(`Game server HTTP ${code}. Trying another pair after the normal ${delay() / 1000}-second wait.`);
         } else {
           console.error('Infinity Explorer:', error);
           pause(code ? `Game server error HTTP ${code}. Paused; this does not say whether the word is new. Try again later.` : `Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`);
@@ -442,7 +425,7 @@
     } finally {
       activePair = null; responseForPair = null;
       busy = false; singleStep = false;
-      if (running && !closed) timer = setTimeout(tick, cooldown || (retry ? (retry.attempts === 1 ? 10000 : 30000) : delay()));
+      if (running && !closed) timer = setTimeout(tick, delay());
     }
   }
   // Recipe service receives only the requested item name, not the save.
