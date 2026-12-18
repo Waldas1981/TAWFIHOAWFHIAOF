@@ -25,16 +25,20 @@
   panel.id = 'infinity-explorer-panel';
   panel.style.cssText = 'position:fixed;z-index:2147483647;top:12px;left:12px;width:310px;max-width:calc(100vw - 40px);background:#172033;color:#fff;border:1px solid #64748b;border-radius:12px;padding:14px;font:14px/1.4 system-ui,sans-serif;box-shadow:0 8px 30px #0006';
   panel.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong>🔎 Infinity Explorer</strong><button data-action="close" title="Close">✕</button></div>
-    <p style="margin:8px 0">Tries combinations from your collection. Starts paused.</p>
+    <p style="margin:8px 0">Automatically combines items from your game collection.</p>
     <label>Optional target <input data-field="target" placeholder="e.g. Dragon" style="box-sizing:border-box;width:100%;margin:4px 0 8px;padding:6px"></label>
     <div style="display:flex;gap:6px"><button data-action="toggle">▶ Start</button><button data-action="clear" title="Forget tried pairs for this save">Forget tried pairs</button></div>
     <p data-field="status" role="status" style="margin:9px 0">Paused.</p>
-    <div data-field="stats" style="color:#cbd5e1"></div><div data-field="log" style="margin-top:8px;max-height:150px;overflow:auto;overflow-wrap:anywhere;color:#dbeafe"></div>`;
+    <div data-field="stats" style="color:#cbd5e1"></div><details style="margin-top:6px"><summary>Your collection</summary><div data-field="collection" style="max-height:100px;overflow:auto;overflow-wrap:anywhere"></div></details><div data-field="log" style="margin-top:8px;max-height:150px;overflow:auto;overflow-wrap:anywhere;color:#dbeafe"></div>`;
   document.body.appendChild(panel);
   const field = name => panel.querySelector(`[data-field="${name}"]`);
   const button = action => panel.querySelector(`[data-action="${action}"]`);
   const status = text => { field('status').textContent = text; };
-  const stats = () => { field('stats').textContent = `${count} tried this session · ${discoveries} new to your collection · ${tried.size} pairs remembered`; };
+  const stats = () => {
+    const items = getItems();
+    field('stats').textContent = `${items.length} items in your game · ${count} tried this session · ${discoveries} new · ${tried.size} pairs remembered`;
+    field('collection').textContent = items.map(i => `${i.emoji || ''} ${i.text}`).join(' · ');
+  };
   function log(text) {
     const line = document.createElement('div');
     line.textContent = text;
@@ -73,6 +77,43 @@
     }
     return null;
   }
+  // Read existing recipes from the active game save, including items crafted by hand.
+  function syncRecipes(items) {
+    const names = new Map(items.map(i => [i.id, i.text]));
+    for (const item of items) for (const recipe of (item.recipes || [])) {
+      if (!Array.isArray(recipe)) continue;
+      const a = names.get(recipe[0]), b = names.get(recipe[1]);
+      if (a && b) tried.add(pairKey(a, b));
+    }
+  }
+  let game = null;
+  (function findGame(vm) {
+    if (!vm || game) return;
+    if (vm.$data && Array.isArray(vm.$data.items) && typeof vm.craft === 'function') { game = vm; return; }
+    (vm.$children || []).forEach(findGame);
+  })(window.$nuxt);
+
+  // Observe (never change) the game's response, to distinguish Nothing from errors.
+  const originalFetch = window.fetch;
+  let activePair = null, responseForPair = null;
+  const wrappedFetch = function (input) {
+    const result = originalFetch.apply(this, arguments);
+    try {
+      const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+      const first = url.searchParams.get('first'), second = url.searchParams.get('second');
+      if (activePair && first && second && url.pathname.endsWith('/infinite-craft/pair') && pairKey(first, second) === activePair) {
+        responseForPair = Promise.resolve(result).then(async response => {
+          if (!response.ok) return { error: `Server returned HTTP ${response.status}` };
+          const data = await response.clone().json();
+          if (typeof data.result !== 'string' || !data.result.trim()) return { error: 'Unexpected server response' };
+          return { name: data.result, first: !!data.isNew };
+        }).catch(() => ({ error: 'Could not read the game response' }));
+      }
+    } catch (_) { /* An unrelated request. */ }
+    return result;
+  };
+  window.fetch = wrappedFetch;
+
   async function tick() {
     if (!running || closed || busy) return;
     if (String(IC.getCurrentSave ? IC.getCurrentSave() : 'default') !== save) {
@@ -80,6 +121,8 @@
     }
     const items = getItems();
     if (!items.length) { pause('No elements found. Is the game fully loaded?'); return; }
+    syncRecipes(items);
+    stats();
     const target = field('target').value.trim();
     if (target && items.some(x => x.text.toLowerCase() === target.toLowerCase())) {
       pause(`Target already in your collection: ${target}`); return;
@@ -90,9 +133,20 @@
     status(`Trying ${a.text} + ${b.text}…`);
     busy = true;
     try {
-      // IC.craft uses the game's own save logic, rather than fabricating results.
-      const result = await IC.craft(a.text, b.text);
+      // Use the visible game's craft method when available, otherwise its save API.
+      activePair = pairKey(a.text, b.text);
+      responseForPair = null;
+      const crafted = game ? await game.craft(
+        { text: a.text, emoji: a.emoji, itemId: a.id },
+        { text: b.text, emoji: b.emoji, itemId: b.id }
+      ) : await IC.craft(a.text, b.text);
+      const result = game ? crafted && crafted.instance : crafted;
+      const response = responseForPair ? await responseForPair : null;
       if (closed) return;
+      if (response && response.error) throw new Error(response.error);
+      if (!result && (!response || response.name !== 'Nothing')) {
+        throw new Error('No confirmed result from the game; the pair was not marked as tried.');
+      }
       const key = pairKey(a.text, b.text);
       tried.add(key); count++;
       const name = result && result.text;
@@ -103,8 +157,9 @@
       if (target && name && name.toLowerCase() === target.toLowerCase()) pause(`Found ${name}!`);
       else if (running) status('Running — waiting 3 seconds before the next combination.');
     } catch (error) {
-      if (!closed) { console.error('Infinity Explorer:', error); pause('Craft failed. Paused; check the console or try again later.'); }
+      if (!closed) { console.error('Infinity Explorer:', error); pause(`Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`); }
     } finally {
+      activePair = null; responseForPair = null;
       busy = false;
       if (running && !closed) timer = setTimeout(tick, 3000);
     }
@@ -118,9 +173,10 @@
     if (!confirm('Forget the helper’s tried pairs for this save? Your game collection will not be deleted.')) return;
     tried.clear(); persist(); stats();
   };
-  function close() { closed = true; pause(); panel.remove(); if (window.infinityExplorer === api) delete window.infinityExplorer; }
+  function close() { closed = true; pause(); if (window.fetch === wrappedFetch) window.fetch = originalFetch; panel.remove(); if (window.infinityExplorer === api) delete window.infinityExplorer; }
   button('close').onclick = close;
   const api = { close, pause, start: () => { if (!running) button('toggle').click(); } };
   window.infinityExplorer = api;
   stats();
+  button('toggle').click();
 })();
