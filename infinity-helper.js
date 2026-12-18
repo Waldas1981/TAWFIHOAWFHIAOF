@@ -52,7 +52,7 @@
   panel.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong>🔎 Infinity Explorer</strong><button data-action="close" title="Close">✕</button></div>
     <p style="margin:8px 0">Automatically combines items from your game collection.</p>
     <label>Optional target <input data-field="target" placeholder="e.g. Dragon" style="box-sizing:border-box;width:100%;margin:4px 0 8px;padding:6px"></label>
-    <div style="display:flex;gap:6px;margin-bottom:6px"><button data-action="research">Find recipe</button><button data-action="discoveries">New discoveries</button></div><div data-field="research" aria-live="polite" style="color:#cbd5e1;font-size:12px">Find recipe sends your target to Infinite Craft Browser and Wikipedia; related words may also be sent to Infinite Craft Browser.</div>
+    <div style="display:flex;gap:6px;margin-bottom:6px"><button data-action="research">Find recipe</button><button data-action="discoveries">New discoveries</button></div><div data-field="research" aria-live="polite" style="color:#cbd5e1;font-size:12px">Find recipe sends your target to Infinite Craft Browser and Wikipedia. Related people and topics may be looked up on Wikidata and Infinite Craft Browser.</div>
     <details style="margin:6px 0"><summary>Smart controls</summary>
       <label>Stop after attempts <input data-field="maxAttempts" type="number" min="0" value="0" style="width:60px"></label><br>
       <label>Stop after new items <input data-field="maxNew" type="number" min="0" value="0" style="width:60px"></label><br>
@@ -411,7 +411,7 @@
       } else {
         // Wikipedia links are contextual hints, not evidence of a game recipe.
         const params = new URLSearchParams({ action: 'query', format: 'json', formatversion: '2',
-          prop: 'links', plnamespace: '0', pllimit: '20', redirects: '1', titles: target, origin: '*' });
+          prop: 'links|pageprops', ppprop: 'wikibase_item', plnamespace: '0', pllimit: '20', redirects: '1', titles: target, origin: '*' });
         let data = null, wikiUnavailable = false;
         try {
           const wiki = await window.fetch('https://en.wikipedia.org/w/api.php?' + params, { credentials: 'omit' });
@@ -423,8 +423,46 @@
         const page = data && data.query && data.query.pages && data.query.pages[0];
         const links = page && Array.isArray(page.links) ? page.links : [];
         const have = new Set(getItems().map(i => i.text.toLowerCase()));
-        const terms = links.map(link => link.title).filter(name => typeof name === 'string' && name.length <= 60 &&
-          !name.includes('(') && name.toLowerCase() !== target.toLowerCase()).slice(0, 12);
+        let people = [];
+        const entityId = page && page.pageprops && page.pageprops.wikibase_item;
+        if (typeof entityId === 'string' && /^Q[1-9]\d*$/.test(entityId)) {
+          try {
+            async function wikidata(params) {
+              const query = new URLSearchParams({ action: 'wbgetentities', format: 'json', origin: '*', ...params });
+              const response = await window.fetch('https://www.wikidata.org/w/api.php?' + query, { credentials: 'omit' });
+              if (!response.ok) throw new Error('Wikidata unavailable');
+              return response.json();
+            }
+            const info = await wikidata({ ids: entityId, props: 'claims' });
+            if (closed || version !== researchVersion) return;
+            if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed');
+            const claims = info && info.entities && info.entities[entityId] && info.entities[entityId].claims || {};
+            // Director, cast member, author, creator. The data is only a hint.
+            const ids = [];
+            for (const property of ['P57', 'P161', 'P50', 'P170']) {
+              const values = Array.isArray(claims[property]) ? claims[property] : [];
+              for (const claim of values.slice(0, 5)) {
+                const value = claim && claim.mainsnak && claim.mainsnak.datavalue && claim.mainsnak.datavalue.value;
+                const id = value && value.id;
+                if (claim.rank !== 'deprecated' && typeof id === 'string' && /^Q[1-9]\d*$/.test(id) && !ids.includes(id)) ids.push(id);
+                if (ids.length === 5) break;
+              }
+              if (ids.length === 5) break;
+            }
+            if (ids.length) {
+              const labels = await wikidata({ ids: ids.join('|'), props: 'labels', languages: 'en' });
+              if (closed || version !== researchVersion) return;
+              if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed');
+              people = ids.map(id => labels && labels.entities && labels.entities[id] && labels.entities[id].labels && labels.entities[id].labels.en && labels.entities[id].labels.en.value)
+                .filter(name => typeof name === 'string' && name.length > 0 && name.length <= 60);
+            }
+          } catch (_) { /* Fall back to article links when Wikidata is unavailable. */ }
+        }
+        if (closed || version !== researchVersion) return;
+        if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
+        const candidates = [...people, ...links.map(link => link.title)];
+        const terms = [...new Set(candidates.filter(name => typeof name === 'string' && name.length <= 60 &&
+          !name.includes('(') && name.toLowerCase() !== target.toLowerCase()))].slice(0, 12);
         focus = { target, terms };
         // At most three community lookups, and never look up the same item twice.
         for (const name of (recipeUnavailable ? [] : [...new Set(terms.filter(name => !have.has(name.toLowerCase())))].slice(0, 3))) {

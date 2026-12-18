@@ -381,3 +381,31 @@ test('unconfirmed first-discovery status is not learned as a negative', async ()
   assert.match(app.fields.stats.textContent, /0 confirmed first discoveries/);
   app.context.infinityExplorer.close();
 });
+
+test('research prioritizes linked directors and cast before general article links', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.context.IC.getItems().pop();
+  app.fields.target.value = 'Example Film';
+  const original = app.context.fetch;
+  const lookups = [];
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'neal.fun') return original(value);
+    if (url.hostname === 'en.wikipedia.org') return { ok: true, json: async () => ({ query: { pages: [{ pageprops: { wikibase_item: 'Q10' }, links: [{ title: 'Unrelated Link' }] }] } }) };
+    if (url.hostname === 'www.wikidata.org') {
+      if (url.searchParams.get('props') === 'claims') return { ok: true, json: async () => ({ entities: { Q10: { claims: { P57: [{ mainsnak: { datavalue: { value: { id: 'Q20' } } } }], P161: [{ mainsnak: { datavalue: { value: { id: 'Q30' } } } }] } } } }) };
+      return { ok: true, json: async () => ({ entities: { Q20: { labels: { en: { value: 'Steam' } } }, Q30: { labels: { en: { value: 'Actor Name' } } } } }) };
+    }
+    const name = url.searchParams.get('id');
+    lookups.push(name);
+    return { ok: true, json: async () => ({ steps: name === 'Steam' ? [{ a: { id: 'Water' }, b: { id: 'Fire' }, result: { id: 'Steam' } }] : [] }) };
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.deepEqual(lookups, ['Example Film', 'Steam']);
+  assert.match(app.fields.research.textContent, /related item Steam/);
+  assert.equal(app.requests.length, 2);
+  app.context.infinityExplorer.close();
+});
