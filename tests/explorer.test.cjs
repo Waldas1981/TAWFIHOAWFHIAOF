@@ -1,14 +1,15 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { URLSearchParams } = require('node:url');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const script = fs.readFileSync('infinity-helper.js', 'utf8');
 
 function setup({ fail = false } = {}) {
-  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log'].map(k => [k, {
+  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research'].map(k => [k, {
     textContent: '', value: '', children: [], prepend(line) { this.children.unshift(line); },
   }]));
-  const buttons = Object.fromEntries(['toggle', 'clear', 'close'].map(k => [k, {
+  const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research'].map(k => [k, {
     textContent: '', click() { this.onclick(); },
   }]));
   const panel = { style: {}, querySelector(s) { const key = s.match(/"(.*?)"/)[1]; return s.includes('data-field') ? fields[key] : buttons[key]; }, remove() {} };
@@ -16,7 +17,7 @@ function setup({ fail = false } = {}) {
   const requests = [];
   const saved = {};
   let timer;
-  const context = { URL, console, alert: assert.fail, confirm: () => true,
+  const context = { URL, URLSearchParams, console, alert: assert.fail, confirm: () => true,
     location: { hostname: 'neal.fun', pathname: '/infinite-craft/', href: 'https://neal.fun/infinite-craft/' },
     document: { createElement: type => type === 'div' && !context.made ? (context.made = true, panel) : {}, body: { appendChild() {} } },
     localStorage: { getItem: k => saved[k] || null, setItem: (k, v) => { saved[k] = v; } },
@@ -53,5 +54,24 @@ test('pauses on a server error without remembering the pair', async () => {
   assert.match(app.fields.status.textContent, /failed/i);
   assert.equal(Object.keys(app.saved).length, 0);
   assert.equal(app.timer, null);
+  app.context.infinityExplorer.close();
+});
+
+
+test('research is opt-in, sends only the target, and displays extracted ideas', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  let requested;
+  app.context.fetch = async url => {
+    requested = new URL(url);
+    return { ok: true, json: async () => ({ query: { pages: [{ title: 'Dragon', extract: 'Dragons are mythical creatures associated with fire and legends. Dragons breathe fire.' }] } }) };
+  };
+  app.fields.target.value = 'Dragon';
+  await app.buttons.research.onclick();
+  assert.equal(requested.hostname, 'en.wikipedia.org');
+  assert.equal(requested.searchParams.get('titles'), 'Dragon');
+  assert.match(app.fields.research.textContent, /fire/);
+  assert.doesNotMatch(requested.href, /Water|Steam/);
   app.context.infinityExplorer.close();
 });

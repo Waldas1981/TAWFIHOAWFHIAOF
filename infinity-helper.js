@@ -29,12 +29,15 @@
   const pairKey = (a, b) => JSON.stringify([a, b].sort());
   let running = false, closed = false, busy = false, timer = null, count = 0, discoveries = 0;
   let recent = [];
+  let research = { target: '', terms: [] };
+  let researchVersion = 0;
   const panel = document.createElement('div');
   panel.id = 'infinity-explorer-panel';
   panel.style.cssText = 'position:fixed;z-index:2147483647;top:12px;left:12px;width:310px;max-width:calc(100vw - 40px);background:#172033;color:#fff;border:1px solid #64748b;border-radius:12px;padding:14px;font:14px/1.4 system-ui,sans-serif;box-shadow:0 8px 30px #0006';
   panel.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong>🔎 Infinity Explorer</strong><button data-action="close" title="Close">✕</button></div>
     <p style="margin:8px 0">Automatically combines items from your game collection.</p>
     <label>Optional target <input data-field="target" placeholder="e.g. Dragon" style="box-sizing:border-box;width:100%;margin:4px 0 8px;padding:6px"></label>
+    <div style="display:flex;gap:6px;margin-bottom:6px"><button data-action="research">Research target</button><span data-field="research" aria-live="polite" style="color:#cbd5e1;font-size:12px">Optional: sends your target to Wikipedia.</span></div>
     <div style="display:flex;gap:6px"><button data-action="toggle">▶ Start</button><button data-action="clear" title="Forget tried pairs for this save">Forget tried pairs</button></div>
     <p data-field="status" role="status" style="margin:9px 0">Paused.</p>
     <div data-field="stats" style="color:#cbd5e1"></div><details style="margin-top:6px"><summary>Your collection</summary><div data-field="collection" style="max-height:100px;overflow:auto;overflow-wrap:anywhere"></div></details><div data-field="log" style="margin-top:8px;max-height:150px;overflow:auto;overflow-wrap:anywhere;color:#dbeafe"></div>`;
@@ -96,7 +99,11 @@
   function choose(items, target) {
     const random = list => list[Math.floor(Math.random() * list.length)];
     const recentSet = new Set(recent);
-    const similarities = new Map(items.map(item => [item.text, similarity(item.text, target)]));
+    const terms = research.target.toLowerCase() === target.toLowerCase() ? research.terms : [];
+    const similarities = new Map(items.map(item => [item.text, Math.max(
+      similarity(item.text, target),
+      ...terms.map(term => similarity(item.text, term) * 0.65)
+    )]));
     // Include all names with any similarity, but retain random exploration even
     // when none match: useful ingredients often don't resemble the target.
     const matches = target ? items.filter(i => similarities.get(i.text) > 0.15) : [];
@@ -211,6 +218,41 @@
       if (running && !closed) timer = setTimeout(tick, 3000);
     }
   }
+  // Explicit opt-in: only the target text goes to Wikipedia, never the save.
+  button('research').onclick = async () => {
+    const target = field('target').value.trim();
+    if (!target) { field('research').textContent = 'Enter a target first.'; return; }
+    const version = ++researchVersion;
+    research = { target: '', terms: [] };
+    button('research').disabled = true;
+    field('research').textContent = 'Looking up the target on Wikipedia…';
+    try {
+      const params = new URLSearchParams({ action: 'query', format: 'json', formatversion: '2',
+        prop: 'extracts', exintro: '1', explaintext: '1', redirects: '1', titles: target, origin: '*' });
+      const response = await window.fetch('https://en.wikipedia.org/w/api.php?' + params);
+      if (!response.ok) throw new Error('Wikipedia returned HTTP ' + response.status);
+      const data = await response.json();
+      const page = data && data.query && data.query.pages && data.query.pages[0];
+      if (!page || page.missing || typeof page.extract !== 'string' || !page.extract.trim()) throw new Error('No article found');
+      const stop = new Set(('about after also an and are as at be been being by can for from had has have in into is it its may more most not of on or other such than that the their there these this to was were which who will with would').split(' '));
+      const targetWords = new Set(target.toLowerCase().match(/[a-z]{3,}/g) || []);
+      const counts = new Map();
+      for (const word of (page.extract.slice(0, 4000).toLowerCase().match(/[a-z]{4,}/g) || [])) {
+        if (!stop.has(word) && !targetWords.has(word)) counts.set(word, (counts.get(word) || 0) + 1);
+      }
+      const terms = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 12).map(x => x[0]);
+      if (closed || version !== researchVersion) return;
+      if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) {
+        field('research').textContent = 'Target changed; research again for the new target.'; return;
+      }
+      research = { target, terms };
+      field('research').textContent = terms.length ? `Ideas from ${page.title}: ${terms.join(', ')}` : 'Article found, but no useful words were extracted.';
+    } catch (error) {
+      if (!closed && version === researchVersion) field('research').textContent = `Research unavailable: ${error.message || 'network error'}. Crafting can continue.`;
+    } finally {
+      if (!closed && version === researchVersion) button('research').disabled = false;
+    }
+  };
   button('toggle').onclick = () => {
     if (running) { pause(); return; }
     running = true; button('toggle').textContent = '⏸ Pause';
