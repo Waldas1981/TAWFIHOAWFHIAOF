@@ -23,3 +23,9 @@ Confirmed “Nothing” results are remembered. Unconfirmed results are not mark
 ## Tests
 
 Run `node --test tests/explorer.test.cjs`. The tests use a simulated game; they do not verify the live game or cross-origin access to the recipe service.
+
+## Smart controls
+
+Open **Smart controls** in the panel to set automatic stop limits for attempts, items new to your collection, confirmed worldwide first discoveries, or elapsed minutes. Zero disables a limit. Limits are checked before and after each craft; they do not cancel a request already in flight. Minutes are measured from opening the helper, including paused time. To continue after a limit, raise or clear it and press Start.
+
+You can exclude exact ingredient names (comma-separated) from exploration without deleting them; known recipe steps ignore exclusions. **Reset learning** clears success-rate learning only; **Clear log** clears the visible session log. Alt+Shift+P pauses or resumes. These controls reset when the helper is reloaded.

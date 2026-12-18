@@ -6,10 +6,10 @@ const fs = require('node:fs');
 const script = fs.readFileSync('infinity-helper.js', 'utf8');
 
 function setup({ fail = false, first = false } = {}) {
-  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts'].map(k => [k, {
+  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'exclude'].map(k => [k, {
     textContent: '', value: '', children: [], prepend(line) { this.children.unshift(line); },
   }]));
-  const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'discoveries', 'export'].map(k => [k, {
+  const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'discoveries', 'export', 'resetLearning', 'clearLog'].map(k => [k, {
     textContent: '', click() { this.onclick(); },
   }]));
   const panel = { style: {}, querySelector(s) { const key = s.match(/"(.*?)"/)[1]; return s.includes('data-field') ? fields[key] : buttons[key]; }, remove() {} };
@@ -23,7 +23,7 @@ function setup({ fail = false, first = false } = {}) {
   }
   const context = { URL: MockURL, URLSearchParams, Blob, console, alert: assert.fail, confirm: () => true,
     location: { hostname: 'neal.fun', pathname: '/infinite-craft/', href: 'https://neal.fun/infinite-craft/' },
-    document: { createElement: type => type === 'a' ? { click() { downloaded = this.download; } } : type === 'div' && !context.made ? (context.made = true, panel) : {}, body: { appendChild() {} } },
+    document: { createElement: type => type === 'a' ? { click() { downloaded = this.download; } } : type === 'div' && !context.made ? (context.made = true, panel) : {}, body: { appendChild() {} }, addEventListener() {}, removeEventListener() {} },
     localStorage: { getItem: k => saved[k] || null, setItem: (k, v) => { saved[k] = v; } },
     setTimeout: (fn, ms) => { timer = fn; wait = ms; return 1; }, clearTimeout: () => { timer = null; },
   };
@@ -209,4 +209,55 @@ test('downloads confirmed first discovery history as JSON', async () => {
   assert.equal(data.firstDiscoveries[0].result, 'Steam');
   assert.equal(data.firstDiscoveries[0].a, app.requests[0][0]);
   app.context.infinityExplorer.close();
+});
+
+
+test('attempt limit pauses after an in-flight craft and can be raised to continue', async () => {
+  const app = setup();
+  app.fields.maxAttempts.value = '1';
+  await new Promise(setImmediate);
+  assert.match(app.fields.status.textContent, /attempt limit/);
+  assert.equal(app.requests.length, 1);
+  assert.equal(app.timer, null);
+  app.fields.maxAttempts.value = '2';
+  app.context.infinityExplorer.start();
+  await new Promise(setImmediate);
+  assert.equal(app.requests.length, 2);
+  assert.match(app.fields.status.textContent, /attempt limit/);
+  app.context.infinityExplorer.close();
+});
+
+test('exploration exclusions are respected without deleting game items', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.exclude.value = 'Water, Fire';
+  app.context.infinityExplorer.start();
+  await new Promise(setImmediate);
+  assert.deepEqual(app.requests[1], ['Steam', 'Steam']);
+  assert.ok(app.fields.collection.textContent.includes('Water'));
+  app.context.infinityExplorer.close();
+});
+
+test('reset learning keeps remembered pairs and the game collection', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.buttons.resetLearning.click();
+  assert.deepEqual(JSON.parse(app.saved['infinity-explorer-learning-v1-0']), []);
+  assert.ok(JSON.parse(app.saved['infinity-explorer-pairs-v1-0']).length);
+  assert.match(app.fields.collection.textContent, /Steam/);
+  app.context.infinityExplorer.close();
+});
+
+test('new-item and first-discovery limits use separate counters', async () => {
+  const newItem = setup();
+  newItem.fields.maxNew.value = '1';
+  await new Promise(setImmediate);
+  assert.match(newItem.fields.status.textContent, /new-item limit/);
+  newItem.context.infinityExplorer.close();
+  const first = setup({ first: true });
+  first.fields.maxFirst.value = '1';
+  await new Promise(setImmediate);
+  assert.match(first.fields.status.textContent, /first-discovery limit/);
+  first.context.infinityExplorer.close();
 });

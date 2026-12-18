@@ -36,6 +36,7 @@
   let running = false, closed = false, busy = false, timer = null, count = 0, newItems = 0, firstDiscoveries = 0;
   let recent = [];
   let dryStreak = 0;
+  const sessionStarted = Date.now();
   let plan = null, focus = null;
   let researchVersion = 0, searching = false;
   const panel = document.createElement('div');
@@ -45,6 +46,16 @@
     <p style="margin:8px 0">Automatically combines items from your game collection.</p>
     <label>Optional target <input data-field="target" placeholder="e.g. Dragon" style="box-sizing:border-box;width:100%;margin:4px 0 8px;padding:6px"></label>
     <div style="display:flex;gap:6px;margin-bottom:6px"><button data-action="research">Find recipe</button><button data-action="discoveries">New discoveries</button></div><div data-field="research" aria-live="polite" style="color:#cbd5e1;font-size:12px">Find recipe sends your target to Infinite Craft Browser and Wikipedia; related words may also be sent to Infinite Craft Browser.</div>
+    <details style="margin:6px 0"><summary>Smart controls</summary>
+      <label>Stop after attempts <input data-field="maxAttempts" type="number" min="0" value="0" style="width:60px"></label><br>
+      <label>Stop after new items <input data-field="maxNew" type="number" min="0" value="0" style="width:60px"></label><br>
+      <label>Stop after first discoveries <input data-field="maxFirst" type="number" min="0" value="0" style="width:60px"></label><br>
+      <label>Stop after minutes <input data-field="maxMinutes" type="number" min="0" value="0" style="width:60px"></label><br>
+      <small>Zero means no limit. Time is measured since the helper opened.</small><br>
+      <label>Exclude ingredients from exploration (comma-separated)<input data-field="exclude" placeholder="e.g. Water, Fire" style="box-sizing:border-box;width:100%"></label>
+      <button data-action="resetLearning">Reset learning</button> <button data-action="clearLog">Clear log</button>
+      <small>Shortcut: Alt+Shift+P pauses or resumes.</small>
+    </details>
     <label style="display:block;margin:6px 0">Speed <select data-field="speed"><option value="2000">Balanced (2 sec)</option><option value="1000">Fast (1 sec)</option><option value="5000">Gentle (5 sec)</option></select></label>
     <div style="display:flex;gap:6px"><button data-action="toggle">▶ Start</button><button data-action="clear" title="Forget tried pairs for this save">Forget tried pairs</button></div>
     <p data-field="status" role="status" style="margin:9px 0">Paused.</p>
@@ -202,8 +213,26 @@
     return [1000, 2000, 5000].includes(value) ? value : 2000;
   }
 
+  function stopReason() {
+    const limit = name => {
+      const value = Number(field(name).value);
+      return Number.isFinite(value) && value > 0 ? value : Infinity;
+    };
+    if (count >= limit('maxAttempts')) return 'attempt limit';
+    if (newItems >= limit('maxNew')) return 'new-item limit';
+    if (firstDiscoveries >= limit('maxFirst')) return 'first-discovery limit';
+    if ((Date.now() - sessionStarted) / 60000 >= limit('maxMinutes')) return 'time limit';
+    return null;
+  }
+  function checkStop() {
+    const reason = stopReason();
+    if (reason) { pause(`Paused: ${reason} reached. Change the limit to continue.`); return true; }
+    return false;
+  }
+
   async function tick() {
     if (!running || closed || busy) return;
+    if (checkStop()) return;
     if (String(IC.getCurrentSave ? IC.getCurrentSave() : 'default') !== save) {
       pause('Save changed. Close and paste the script again for this save.'); return;
     }
@@ -237,8 +266,11 @@
       if (!a || !b) { pause(`Recipe needs ${!a ? step.a : step.b}, which is missing. Try another recipe.`); return; }
       pair = [a, b]; expected = step.result;
     } else {
-      pair = choose(items, target);
-      if (!pair) { pause('All pairs in this collection have been tried.'); return; }
+      const excluded = new Set(field('exclude').value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
+      const pool = items.filter(item => !excluded.has(item.text.toLowerCase()));
+      if (!pool.length) { pause('No ingredients available after exclusions.'); return; }
+      pair = choose(pool, target);
+      if (!pair) { pause('All allowed pairs in this collection have been tried.'); return; }
     }
     const [a, b] = pair;
     status(`Trying ${a.text} + ${b.text}…`);
@@ -275,7 +307,7 @@
       persist(); stats();
       if (expected && (!name || name.toLowerCase() !== expected.toLowerCase())) pause(`Recipe expected ${expected}, but got ${name || 'Nothing'}. Stopped; recipe may be outdated.`);
       else if (target && name && name.toLowerCase() === target.toLowerCase()) { plan = null; focus = null; pause(`Found ${name}!`); }
-      else if (running) status(`Running${!target && dryStreak >= 12 ? ' — trying less-used ingredients after a dry spell' : ''}. Waiting ${delay() / 1000} seconds.`);
+      else if (running && !checkStop()) status(`Running${!target && dryStreak >= 12 ? ' — trying less-used ingredients after a dry spell' : ''}. Waiting ${delay() / 1000} seconds.`);
     } catch (error) {
       if (!closed) { console.error('Infinity Explorer:', error); pause(`Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`); }
     } finally {
@@ -377,11 +409,24 @@
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+  button('resetLearning').onclick = () => {
+    if (!confirm('Reset ingredient success rates for this save? Your items, discoveries and tried pairs will be kept.')) return;
+    learning.clear(); persist();
+    status('Ingredient learning reset.');
+  };
+  button('clearLog').onclick = () => { field('log').textContent = ''; };
+  function onKey(event) {
+    if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'p' && !event.repeat) {
+      event.preventDefault();
+      button('toggle').click();
+    }
+  }
+  document.addEventListener('keydown', onKey);
   button('clear').onclick = () => {
     if (!confirm('Forget the helper’s tried pairs for this save? Your game collection will not be deleted.')) return;
     tried.clear(); persist(); stats();
   };
-  function close() { closed = true; pause(); if (window.fetch === wrappedFetch) window.fetch = originalFetch; panel.remove(); if (window.infinityExplorer === api) delete window.infinityExplorer; }
+  function close() { closed = true; pause(); document.removeEventListener('keydown', onKey); if (window.fetch === wrappedFetch) window.fetch = originalFetch; panel.remove(); if (window.infinityExplorer === api) delete window.infinityExplorer; }
   button('close').onclick = close;
   const api = { close, pause, start: () => { if (!running) button('toggle').click(); } };
   window.infinityExplorer = api;
