@@ -6,9 +6,10 @@ const fs = require('node:fs');
 const script = fs.readFileSync('infinity-helper.js', 'utf8');
 
 function setup({ fail = false, first = false, failCode = 429 } = {}) {
-  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude', 'goal', 'collectionSearch', 'firstAction', 'logFilter', 'researchFocus', 'researchDepth', 'serverErrorAction'].map(k => [k, {
+  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude', 'goal', 'collectionSearch', 'firstAction', 'logFilter', 'researchFocus', 'researchDepth', 'serverErrorAction', 'targetMode'].map(k => [k, {
     textContent: '', value: '', children: [], listeners: {}, replaceChildren() { this.children = []; }, prepend(line) { this.children.unshift(line); }, addEventListener(type, fn) { this.listeners[type] = fn; },
   }]));
+  fields.targetMode.value = 'smart';
   const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'discoveries', 'export', 'resetLearning', 'clearLog', 'exportCollection', 'step', 'exportLog'].map(k => [k, {
     textContent: '', click() { this.onclick(); },
   }]));
@@ -35,7 +36,7 @@ function setup({ fail = false, first = false, failCode = 429 } = {}) {
     if (!r.ok) return null;
     const item = { id: 3, text: 'Steam', emoji: '☁️', recipes: [] }; items.push(item); return item;
   } };
-  vm.runInNewContext(script.replace('  function learnPair(a, b, isNew, isFirst) {', '  window.__testRelevance = relevance;\n  function learnPair(a, b, isNew, isFirst) {').replace('  function choose(items, target) {', '  window.__testDiscoveryPotential = discoveryPotential; window.__testExplorationBonus = explorationBonus; window.__testConfidenceBonus = confidenceBonus;\n  function choose(items, target) {'), context);
+  vm.runInNewContext(script.replace('  function learnPair(a, b, isNew, isFirst) {', '  window.__testRelevance = relevance;\n  function learnPair(a, b, isNew, isFirst) {').replace('  function choose(items, target) {', '  window.__testDiscoveryPotential = discoveryPotential; window.__testExplorationBonus = explorationBonus; window.__testConfidenceBonus = confidenceBonus;\n  function choose(items, target) {').replace('  function chooseSystematically(items, target) {', '  window.__testPairRounds = pairRounds;\n  function chooseSystematically(items, target) {'), context);
   return { context, fields, buttons, requests, saved, get timer() { return timer; }, get wait() { return wait; }, get downloaded() { return downloaded; }, get blob() { return blob; } };
 }
 
@@ -719,5 +720,44 @@ test('an unconfirmed craft exception is skipped without treating it as Nothing',
   await new Promise(setImmediate);
   assert.match(app.fields.status.textContent, /Craft error.*Trying another pair/);
   assert.equal(JSON.parse(app.saved['infinity-explorer-pairs-v1-0']).length, originalCount);
+  app.context.infinityExplorer.close();
+});
+
+
+test('all-pairs target mode covers every unordered pair without repeats', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.targetMode.value = 'all';
+  app.fields.target.value = 'Unobtainable Example';
+  const original = app.context.fetch;
+  app.context.fetch = async value => { if (new URL(value).hostname === 'neal.fun') return original(value); throw new Error('offline'); };
+  app.context.IC.craft = async (a, b) => { app.requests.push([a, b]); return app.context.IC.getItems().find(i => i.text === 'Steam'); };
+  await app.buttons.research.onclick();
+  for (let n = 0; n < 10; n++) {
+    await new Promise(setImmediate);
+    if (!app.timer) break;
+    const next = app.timer;
+    next();
+  }
+  await new Promise(setImmediate);
+  const keys = app.requests.map(pair => JSON.stringify([...pair].sort()));
+  assert.equal(new Set(keys).size, 6);
+  assert.equal(keys.length, 6);
+  assert.match(app.fields.status.textContent, /All allowed pairs/);
+  app.context.infinityExplorer.close();
+});
+
+
+test('round-robin generator includes every unordered pair including self-pairs', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  for (let n = 1; n <= 8; n++) {
+    const names = Array.from({ length: n }, (_, i) => String(i));
+    const pairs = [...app.context.__testPairRounds(names)];
+    const keys = pairs.map(pair => JSON.stringify([...pair].sort()));
+    assert.equal(keys.length, n * (n + 1) / 2);
+    assert.equal(new Set(keys).size, keys.length);
+  }
   app.context.infinityExplorer.close();
 });

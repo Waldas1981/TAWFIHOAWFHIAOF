@@ -46,6 +46,7 @@
   let sessionLog = [];
   const sessionStarted = Date.now();
   let plan = null, focus = null, choiceReason = '';
+  let systematic = null;
   let researchVersion = 0, searching = false;
   const panel = document.createElement('div');
   panel.id = 'infinity-explorer-panel';
@@ -69,6 +70,7 @@
       <label>After first discovery <select data-field="firstAction"><option value="continue">Keep going</option><option value="pause">Pause</option></select></label><br>
       <small>Shortcut: Alt+Shift+P pauses or resumes.</small>
     </details>
+    <label>Target search <select data-field="targetMode"><option value="all">Try all pairs</option><option value="smart">Prioritize hints</option></select></label><br>
     <label>Goal <select data-field="goal"><option value="balanced">Balanced</option><option value="first">First discoveries</option><option value="new">New to my collection</option></select></label>
     <label style="display:block;margin:6px 0">Speed <select data-field="speed"><option value="1000">Fast (1 sec)</option><option value="2000">Balanced (2 sec)</option><option value="5000">Gentle (5 sec)</option></select></label>
     <div style="display:flex;gap:6px"><button data-action="toggle">▶ Start</button><button data-action="step" title="Try one pair while paused">One step</button><button data-action="clear" title="Forget tried pairs for this save">Forget tried pairs</button></div>
@@ -273,6 +275,46 @@
     }
     return null;
   }
+  // Generate each unordered pair of a fixed collection snapshot once, with
+  // each item used at most once per round (apart from its initial self-pair).
+  // New items join the next snapshot, so a growing collection cannot starve
+  // older pairs. Only names are stored; no quadratic list is built.
+  function* pairRounds(names) {
+    for (const name of names) yield [name, name];
+    const ring = names.slice();
+    if (ring.length % 2) ring.push(null);
+    if (ring.length < 2) return;
+    for (let round = 0; round < ring.length - 1; round++) {
+      for (let i = 0; i < ring.length / 2; i++) {
+        const a = ring[i], b = ring[ring.length - 1 - i];
+        if (a !== null && b !== null) yield [a, b];
+      }
+      ring.splice(1, 0, ring.pop());
+    }
+  }
+  function chooseSystematically(items, target) {
+    const byName = new Map(items.map(item => [item.text, item]));
+    const names = [...byName.keys()];
+    const signature = JSON.stringify([...names].sort());
+    if (!systematic || systematic.target !== target) systematic = { target, signature, pairs: pairRounds(names) };
+    while (true) {
+      const next = systematic.pairs.next();
+      if (next.done) {
+        if (signature === systematic.signature) {
+          // Temporarily failed pairs must be reconsidered on a later Start.
+          if (temporarilyBlocked.size) systematic = null;
+          return null;
+        }
+        systematic = { target, signature, pairs: pairRounds(names) };
+        continue;
+      }
+      const [a, b] = next.value;
+      if (byName.has(a) && byName.has(b) && !unavailablePair(a, b)) {
+        choiceReason = 'Trying all pairs';
+        return [byName.get(a), byName.get(b)];
+      }
+    }
+  }
   // Read existing recipes from the active game save, including items crafted by hand.
   function syncRecipes(items) {
     const names = new Map(items.map(i => [i.id, i.text]));
@@ -374,7 +416,7 @@
       const excluded = new Set(field('exclude').value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
       const pool = items.filter(item => !excluded.has(item.text.toLowerCase()));
       if (!pool.length) { pause('No ingredients available after exclusions.'); return; }
-      pair = choose(pool, target);
+      pair = target && field('targetMode').value !== 'smart' ? chooseSystematically(pool, target) : choose(pool, target);
       if (!pair) { pause(temporarilyBlocked.size ? 'No allowed pairs available right now; failed pairs will be available later.' : 'All allowed pairs in this collection have been tried.'); return; }
     }
     const [a, b] = pair;
@@ -478,7 +520,7 @@
     if (!target) { field('research').textContent = 'Enter a target first.'; return; }
     if (busy) { field('research').textContent = 'Wait for the current craft to finish, then try again.'; return; }
     pause('Looking up a recipe…');
-    plan = null; focus = null;
+    plan = null; focus = null; systematic = null;
     const version = ++researchVersion;
     button('research').disabled = true;
     searching = true;
@@ -677,7 +719,7 @@
     researchVersion++;
     searching = false;
     button('research').disabled = false;
-    plan = null; focus = null;
+    plan = null; focus = null; systematic = null;
     field('research').textContent = 'Exploring untried combinations for new items.';
     if (!running) button('toggle').click();
   };
@@ -727,18 +769,19 @@
   document.addEventListener('keydown', onKey);
   button('clear').onclick = () => {
     if (!confirm('Forget the helper’s tried pairs for this save? Your game collection will not be deleted.')) return;
-    tried.clear(); persist(); stats();
+    tried.clear(); systematic = null; persist(); stats();
   };
   function close() { closed = true; pause(); document.removeEventListener('keydown', onKey); if (window.fetch === wrappedFetch) window.fetch = originalFetch; panel.remove(); if (window.infinityExplorer === api) delete window.infinityExplorer; }
   button('close').onclick = close;
   // Save only helper controls, not the target or collection, separately per save.
-  const settingsFields = ['speed', 'goal', 'researchFocus', 'researchDepth', 'firstAction', 'serverErrorAction', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude'];
+  const settingsFields = ['speed', 'goal', 'targetMode', 'researchFocus', 'researchDepth', 'firstAction', 'serverErrorAction', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude'];
   try {
     const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}');
     for (const name of settingsFields) {
       const value = saved[name];
       if (typeof value !== 'string' || value.length > 500) continue;
       if (name === 'speed' && !['1000', '2000', '5000'].includes(value)) continue;
+      if (name === 'targetMode' && !['all', 'smart'].includes(value)) continue;
       if (name === 'goal' && !['balanced', 'first', 'new'].includes(value)) continue;
       if (name === 'serverErrorAction' && !['skip', 'pause'].includes(value)) continue;
       if (name === 'researchDepth' && !['1', '3', '5'].includes(value)) continue;
