@@ -29,6 +29,7 @@
   const pairKey = (a, b) => JSON.stringify([a, b].sort());
   let running = false, closed = false, busy = false, timer = null, count = 0, newItems = 0, firstDiscoveries = 0;
   let recent = [];
+  let dryStreak = 0;
   let plan = null, focus = null;
   let researchVersion = 0, searching = false;
   const panel = document.createElement('div');
@@ -48,7 +49,7 @@
   const status = text => { field('status').textContent = text; };
   const stats = () => {
     const items = getItems();
-    field('stats').textContent = `${items.length} items in your game · ${count} tried this session · ${newItems} new to you · ${firstDiscoveries} confirmed first discoveries · ${tried.size} pairs remembered`;
+    field('stats').textContent = `${items.length} items in your game · ${count} tried this session · ${newItems} new to you · ${firstDiscoveries} confirmed first discoveries · ${tried.size} pairs remembered · ${dryStreak} attempts since a new item`;
     field('collection').textContent = items.map(i => `${i.emoji || ''} ${i.text}`).join(' · ');
   };
   function log(text) {
@@ -102,6 +103,13 @@
     const specificity = Math.min(24, parts.join('').length) / 24 * 0.16;
     return multiword + specificity + (item.discovery ? 0.25 : 0);
   }
+  function explorationBonus(name, streak) {
+    // After a dry spell, try less-used ingredients instead of repeatedly
+    // selecting the same historically successful ones. Not a first-discovery predictor.
+    if (streak < 12) return 0;
+    const record = learning.get(name);
+    return 1 / (1 + (record ? record.tries : 0));
+  }
   function choose(items, target) {
     const random = list => list[Math.floor(Math.random() * list.length)];
     const recentSet = new Set(recent);
@@ -132,7 +140,8 @@
       };
       const score = rate(a.text) + rate(b.text) + targetScore * 3 +
         (firstRate(a.text) + firstRate(b.text)) * 2 +
-        (target ? 0 : (discoveryPotential(a) + discoveryPotential(b))) +
+        (target ? 0 : (discoveryPotential(a) + discoveryPotential(b) +
+          explorationBonus(a.text, dryStreak) + explorationBonus(b.text, dryStreak))) +
         (recentSet.has(a.text) || recentSet.has(b.text) ? 0.2 : 0);
       if (score > bestScore) { best = [a, b]; bestScore = score; }
     }
@@ -248,12 +257,13 @@
       const isFirst = !!(response && response.first);
       learnPair(a.text, b.text, !!isNew, isFirst);
       if (isFirst) firstDiscoveries++;
+      dryStreak = isNew ? 0 : dryStreak + 1;
       if (isNew) { newItems++; recent = [name, ...recent.filter(x => x !== name)].slice(0, 30); }
       log(`${a.text} + ${b.text} → ${name ? (result.emoji || '') + ' ' + name : 'Nothing / no result'}${isNew ? ' ✨ new item' : ''}${isFirst ? ' 🏆 first discovery' : ''}`);
       persist(); stats();
       if (expected && (!name || name.toLowerCase() !== expected.toLowerCase())) pause(`Recipe expected ${expected}, but got ${name || 'Nothing'}. Stopped; recipe may be outdated.`);
       else if (target && name && name.toLowerCase() === target.toLowerCase()) { plan = null; focus = null; pause(`Found ${name}!`); }
-      else if (running) status(`Running — waiting ${delay() / 1000} seconds before the next combination.`);
+      else if (running) status(`Running${!target && dryStreak >= 12 ? ' — trying less-used ingredients after a dry spell' : ''}. Waiting ${delay() / 1000} seconds.`);
     } catch (error) {
       if (!closed) { console.error('Infinity Explorer:', error); pause(`Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`); }
     } finally {

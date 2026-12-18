@@ -31,7 +31,7 @@ function setup({ fail = false, first = false } = {}) {
     if (!r.ok) return null;
     const item = { id: 3, text: 'Steam', emoji: '☁️', recipes: [] }; items.push(item); return item;
   } };
-  vm.runInNewContext(script.replace('  function learnPair(a, b, isNew, isFirst) {', '  window.__testRelevance = relevance;\n  function learnPair(a, b, isNew, isFirst) {').replace('  function choose(items, target) {', '  window.__testDiscoveryPotential = discoveryPotential;\n  function choose(items, target) {'), context);
+  vm.runInNewContext(script.replace('  function learnPair(a, b, isNew, isFirst) {', '  window.__testRelevance = relevance;\n  function learnPair(a, b, isNew, isFirst) {').replace('  function choose(items, target) {', '  window.__testDiscoveryPotential = discoveryPotential; window.__testExplorationBonus = explorationBonus;\n  function choose(items, target) {'), context);
   return { context, fields, buttons, requests, saved, get timer() { return timer; }, get wait() { return wait; } };
 }
 
@@ -170,5 +170,20 @@ test('discovery mode favors specific multiword items and existing first discover
   const score = app.context.__testDiscoveryPotential;
   assert.ok(score({ text: 'Galactic Marshmallow Wizard' }) > score({ text: 'Fire' }));
   assert.ok(score({ text: 'Dragon', discovery: true }) > score({ text: 'Dragon' }));
+  app.context.infinityExplorer.close();
+});
+
+
+test('dry-spell strategy favors less-used ingredients without claiming they are first discoveries', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  const bonus = app.context.__testExplorationBonus;
+  const used = app.requests[0][0];
+  assert.equal(bonus('Untried', 11), 0);
+  assert.ok(bonus('Untried', 12) > bonus(used, 12));
+  assert.match(app.fields.stats.textContent, /0 attempts since a new item/);
+  app.timer();
+  await new Promise(setImmediate);
+  assert.match(app.fields.stats.textContent, /1 attempts since a new item/);
   app.context.infinityExplorer.close();
 });
