@@ -70,7 +70,7 @@
       <small>Shortcut: Alt+Shift+P pauses or resumes.</small>
     </details>
     <label>Goal <select data-field="goal"><option value="balanced">Balanced</option><option value="first">First discoveries</option><option value="new">New to my collection</option></select></label>
-    <label style="display:block;margin:6px 0">Speed <select data-field="speed"><option value="2000">Balanced (2 sec)</option><option value="1000">Fast (1 sec)</option><option value="5000">Gentle (5 sec)</option></select></label>
+    <label style="display:block;margin:6px 0">Speed <select data-field="speed"><option value="1000">Fast (1 sec)</option><option value="2000">Balanced (2 sec)</option><option value="5000">Gentle (5 sec)</option></select></label>
     <div style="display:flex;gap:6px"><button data-action="toggle">▶ Start</button><button data-action="step" title="Try one pair while paused">One step</button><button data-action="clear" title="Forget tried pairs for this save">Forget tried pairs</button></div>
     <p data-field="status" role="status" style="margin:9px 0">Paused.</p>
     <div data-field="stats" style="color:#cbd5e1"></div><details style="margin-top:6px"><summary>🏆 First discovery history</summary><button data-action="export">Download history</button><div data-field="firsts" style="max-height:120px;overflow:auto;overflow-wrap:anywhere"></div></details><details style="margin-top:6px"><summary>Your collection</summary><input data-field="collectionSearch" placeholder="Search collection" style="box-sizing:border-box;width:100%"><button data-action="exportCollection">Download collection</button><div data-field="collection" style="max-height:100px;overflow:auto;overflow-wrap:anywhere"></div></details><div style="margin-top:8px"><label>Activity <select data-field="logFilter"><option value="all">All</option><option value="first">First discoveries</option><option value="new">New items</option><option value="nothing">Nothing</option></select></label> <button data-action="exportLog">Download activity</button></div><div data-field="log" style="margin-top:8px;max-height:150px;overflow:auto;overflow-wrap:anywhere;color:#dbeafe"></div>`;
@@ -300,7 +300,7 @@
 
   function delay() {
     const value = Number(field('speed').value);
-    return [1000, 2000, 5000].includes(value) ? value : 2000;
+    return [1000, 2000, 5000].includes(value) ? value : 1000;
   }
 
   function stopReason() {

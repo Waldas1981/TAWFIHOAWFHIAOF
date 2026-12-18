@@ -1,6 +1,6 @@
 # Infinite Craft Explorer
 
-A paste-in helper for [Infinite Craft](https://neal.fun/infinite-craft/) that uses the game's own crafting function. It reads the current collection, starts exploring automatically, and uses at most one craft at a time with a two-second wait between attempts by default. The **Speed** menu offers Fast (one second) and Gentle (five seconds); the wait starts after each craft completes.
+A paste-in helper for [Infinite Craft](https://neal.fun/infinite-craft/) that uses the game's own crafting function. It reads the current collection, starts exploring automatically, and uses at most one craft at a time with a one-second wait between attempts by default. The **Speed** menu also offers Balanced (two seconds) and Gentle (five seconds); the wait starts after each craft completes.
 
 ## Use it
 

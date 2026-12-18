@@ -146,7 +146,7 @@ test('speed setting paces one craft at a time with a one-second minimum', async 
   app.fields.speed.value = '1';
   app.timer();
   await new Promise(setImmediate);
-  assert.equal(app.wait, 2000);
+  assert.equal(app.wait, 1000);
   assert.equal(app.requests.length, 2);
   app.context.infinityExplorer.close();
 });
