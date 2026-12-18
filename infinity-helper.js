@@ -29,15 +29,15 @@
   const pairKey = (a, b) => JSON.stringify([a, b].sort());
   let running = false, closed = false, busy = false, timer = null, count = 0, discoveries = 0;
   let recent = [];
-  let research = { target: '', terms: [] };
-  let researchVersion = 0;
+  let plan = null;
+  let researchVersion = 0, searching = false;
   const panel = document.createElement('div');
   panel.id = 'infinity-explorer-panel';
   panel.style.cssText = 'position:fixed;z-index:2147483647;top:12px;left:12px;width:310px;max-width:calc(100vw - 40px);background:#172033;color:#fff;border:1px solid #64748b;border-radius:12px;padding:14px;font:14px/1.4 system-ui,sans-serif;box-shadow:0 8px 30px #0006';
   panel.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong>🔎 Infinity Explorer</strong><button data-action="close" title="Close">✕</button></div>
     <p style="margin:8px 0">Automatically combines items from your game collection.</p>
     <label>Optional target <input data-field="target" placeholder="e.g. Dragon" style="box-sizing:border-box;width:100%;margin:4px 0 8px;padding:6px"></label>
-    <div style="display:flex;gap:6px;margin-bottom:6px"><button data-action="research">Research target</button><span data-field="research" aria-live="polite" style="color:#cbd5e1;font-size:12px">Optional: sends your target to Wikipedia.</span></div>
+    <div style="display:flex;gap:6px;margin-bottom:6px"><button data-action="research">Find recipe</button><button data-action="discoveries">New discoveries</button></div><div data-field="research" aria-live="polite" style="color:#cbd5e1;font-size:12px">Find recipe sends your target to Infinite Craft Browser.</div>
     <div style="display:flex;gap:6px"><button data-action="toggle">▶ Start</button><button data-action="clear" title="Forget tried pairs for this save">Forget tried pairs</button></div>
     <p data-field="status" role="status" style="margin:9px 0">Paused.</p>
     <div data-field="stats" style="color:#cbd5e1"></div><details style="margin-top:6px"><summary>Your collection</summary><div data-field="collection" style="max-height:100px;overflow:auto;overflow-wrap:anywhere"></div></details><div data-field="log" style="margin-top:8px;max-height:150px;overflow:auto;overflow-wrap:anywhere;color:#dbeafe"></div>`;
@@ -92,11 +92,7 @@
   function choose(items, target) {
     const random = list => list[Math.floor(Math.random() * list.length)];
     const recentSet = new Set(recent);
-    const terms = research.target.toLowerCase() === target.toLowerCase() ? research.terms : [];
-    const similarities = new Map(items.map(item => [item.text, Math.max(
-      relevance(item.text, target),
-      ...terms.map(term => relevance(item.text, term) * 0.5)
-    )]));
+    const similarities = new Map(items.map(item => [item.text, relevance(item.text, target)]));
     // Include all names with any similarity, but retain random exploration even
     // when none match: useful ingredients often don't resemble the target.
     const matches = target ? items.filter(i => similarities.get(i.text) > 0.15) : [];
@@ -169,12 +165,25 @@
     if (!items.length) { pause('No elements found. Is the game fully loaded?'); return; }
     syncRecipes(items);
     stats();
-    const target = field('target').value.trim();
-    if (target && items.some(x => x.text.toLowerCase() === target.toLowerCase())) {
-      pause(`Target already in your collection: ${target}`); return;
+    const target = plan ? plan.target : '';
+    let expected = null;
+    let pair;
+    if (plan) {
+      if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) {
+        pause('Target changed. Find its recipe again or choose New discoveries.'); return;
+      }
+      const have = new Map(items.map(item => [item.text.toLowerCase(), item]));
+      if (have.has(target.toLowerCase())) { plan = null; pause(`Found ${target}!`); return; }
+      while (plan.steps.length && have.has(plan.steps[0].result.toLowerCase())) plan.steps.shift();
+      if (!plan.steps.length) { pause('Recipe ended without the target. Find another recipe.'); return; }
+      const step = plan.steps[0];
+      const a = have.get(step.a.toLowerCase()), b = have.get(step.b.toLowerCase());
+      if (!a || !b) { pause(`Recipe needs ${!a ? step.a : step.b}, which is missing. Try another recipe.`); return; }
+      pair = [a, b]; expected = step.result;
+    } else {
+      pair = choose(items, '');
+      if (!pair) { pause('All pairs in this collection have been tried.'); return; }
     }
-    const pair = choose(items, target);
-    if (!pair) { pause('All pairs in this collection have been tried.'); return; }
     const [a, b] = pair;
     status(`Trying ${a.text} + ${b.text}…`);
     busy = true;
@@ -199,9 +208,10 @@
       const isNew = name && !items.some(x => x.text === name);
       learnPair(a.text, b.text, !!isNew);
       if (isNew) { discoveries++; recent = [name, ...recent.filter(x => x !== name)].slice(0, 30); }
-      log(`${a.text} + ${b.text} → ${name ? (result.emoji || '') + ' ' + name : 'Nothing / no result'}${isNew ? ' ✨' : ''}`);
+      log(`${a.text} + ${b.text} → ${name ? (result.emoji || '') + ' ' + name : 'Nothing / no result'}${isNew ? ' ✨ new item' : ''}${response && response.first ? ' 🏆 first discovery' : ''}`);
       persist(); stats();
-      if (target && name && name.toLowerCase() === target.toLowerCase()) pause(`Found ${name}!`);
+      if (expected && (!name || name.toLowerCase() !== expected.toLowerCase())) pause(`Recipe expected ${expected}, but got ${name || 'Nothing'}. Stopped; recipe may be outdated.`);
+      else if (target && name && name.toLowerCase() === target.toLowerCase()) { plan = null; pause(`Found ${name}!`); }
       else if (running) status('Running — waiting 3 seconds before the next combination.');
     } catch (error) {
       if (!closed) { console.error('Infinity Explorer:', error); pause(`Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`); }
@@ -211,42 +221,53 @@
       if (running && !closed) timer = setTimeout(tick, 3000);
     }
   }
-  // Explicit opt-in: only the target text goes to Wikipedia, never the save.
+  // Recipe service receives only the requested item name, not the save.
   button('research').onclick = async () => {
     const target = field('target').value.trim();
     if (!target) { field('research').textContent = 'Enter a target first.'; return; }
+    if (busy) { field('research').textContent = 'Wait for the current craft to finish, then try again.'; return; }
+    pause('Looking up a recipe…');
+    plan = null;
     const version = ++researchVersion;
-    research = { target: '', terms: [] };
     button('research').disabled = true;
-    field('research').textContent = 'Looking up the target on Wikipedia…';
+    searching = true;
+    field('research').textContent = 'Checking Infinite Craft Browser…';
     try {
-      const params = new URLSearchParams({ action: 'query', format: 'json', formatversion: '2',
-        prop: 'extracts', exintro: '1', explaintext: '1', redirects: '1', titles: target, origin: '*' });
-      const response = await window.fetch('https://en.wikipedia.org/w/api.php?' + params);
-      if (!response.ok) throw new Error('Wikipedia returned HTTP ' + response.status);
+      const url = new URL('https://infinibrowser.wiki/api/recipe');
+      url.searchParams.set('id', target);
+      const response = await window.fetch(url.href);
+      if (!response.ok) throw new Error('Recipe service returned HTTP ' + response.status);
       const data = await response.json();
-      const page = data && data.query && data.query.pages && data.query.pages[0];
-      if (!page || page.missing || typeof page.extract !== 'string' || !page.extract.trim()) throw new Error('No article found');
-      const stop = new Set(('about after also among another around because before between both called could during each even first found from further have into its known many more most often only other over same some such than that their there these they this through used usually very was were what when where which while who will with would years').split(' '));
-      const targetWords = new Set(target.toLowerCase().match(/[a-z]{3,}/g) || []);
-      const counts = new Map();
-      for (const word of (page.extract.slice(0, 4000).toLowerCase().match(/[a-z]{4,}/g) || [])) {
-        if (!stop.has(word) && !targetWords.has(word)) counts.set(word, (counts.get(word) || 0) + 1);
-      }
-      const terms = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 12).map(x => x[0]);
       if (closed || version !== researchVersion) return;
-      if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) {
-        field('research').textContent = 'Target changed; research again for the new target.'; return;
-      }
-      research = { target, terms };
-      field('research').textContent = terms.length ? `Ideas from ${page.title}: ${terms.join(', ')}` : 'Article found, but no useful words were extracted.';
+      if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
+      if (!data || !Array.isArray(data.steps) || !data.steps.length || data.steps.length > 500) throw new Error('No usable recipe found');
+      const steps = data.steps.map(step => ({ a: step && step.a && step.a.id, b: step && step.b && step.b.id, result: step && step.result && step.result.id }));
+      if (steps.some(step => [step.a, step.b, step.result].some(x => typeof x !== 'string' || !x.trim())) ||
+          !steps.some(step => step.result.toLowerCase() === target.toLowerCase())) throw new Error('Incomplete or unexpected recipe');
+      plan = { target, steps };
+      searching = false;
+      field('research').textContent = `Found ${steps.length} recipe steps. Crafting missing items.`;
+      button('toggle').click();
     } catch (error) {
-      if (!closed && version === researchVersion) field('research').textContent = `Research unavailable: ${error.message || 'network error'}. Crafting can continue.`;
+      if (!closed && version === researchVersion) {
+        field('research').textContent = `Recipe lookup failed: ${error.message || 'network error'}. Browser restrictions may block the service. Choose New discoveries to explore instead.`;
+        pause('Recipe unavailable.');
+      }
     } finally {
-      if (!closed && version === researchVersion) button('research').disabled = false;
+      if (!closed && version === researchVersion) { searching = false; button('research').disabled = false; }
     }
   };
+  button('discoveries').onclick = () => {
+    if (busy) { field('research').textContent = 'Wait for the current craft to finish, then try again.'; return; }
+    researchVersion++;
+    searching = false;
+    button('research').disabled = false;
+    plan = null;
+    field('research').textContent = 'Exploring untried combinations for new items.';
+    if (!running) button('toggle').click();
+  };
   button('toggle').onclick = () => {
+    if (searching) { status('Wait for the recipe lookup to finish.'); return; }
     if (running) { pause(); return; }
     running = true; button('toggle').textContent = '⏸ Pause';
     if (!busy) tick(); else status('Finishing the current combination…');

@@ -9,7 +9,7 @@ function setup({ fail = false } = {}) {
   const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research'].map(k => [k, {
     textContent: '', value: '', children: [], prepend(line) { this.children.unshift(line); },
   }]));
-  const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research'].map(k => [k, {
+  const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'discoveries'].map(k => [k, {
     textContent: '', click() { this.onclick(); },
   }]));
   const panel = { style: {}, querySelector(s) { const key = s.match(/"(.*?)"/)[1]; return s.includes('data-field') ? fields[key] : buttons[key]; }, remove() {} };
@@ -58,24 +58,39 @@ test('pauses on a server error without remembering the pair', async () => {
 });
 
 
-test('research is opt-in, sends only the target, and displays extracted ideas', async () => {
+test('finds and crafts a known recipe using the current collection', async () => {
   const app = setup();
   await new Promise(setImmediate);
   app.context.infinityExplorer.pause();
   let requested;
+  const originalFetch = app.context.fetch;
   app.context.fetch = async url => {
+    if (new URL(url).hostname === 'neal.fun') return originalFetch(url);
     requested = new URL(url);
-    return { ok: true, json: async () => ({ query: { pages: [{ title: 'Dragon', extract: 'Dragons are mythical creatures associated with fire and legends. Dragons breathe fire.' }] } }) };
+    return { ok: true, json: async () => ({ steps: [{ a: { id: 'Water' }, b: { id: 'Fire' }, result: { id: 'Steam' } }] }) };
   };
-  app.fields.target.value = 'Dragon';
+  app.fields.target.value = 'Steam';
+  // Remove Steam produced by the initial automatic craft.
+  app.context.IC.getItems().pop();
   await app.buttons.research.onclick();
-  assert.equal(requested.hostname, 'en.wikipedia.org');
-  assert.equal(requested.searchParams.get('titles'), 'Dragon');
-  assert.match(app.fields.research.textContent, /fire/);
-  assert.doesNotMatch(requested.href, /Water|Steam/);
+  await new Promise(setImmediate);
+  assert.equal(requested.hostname, 'infinibrowser.wiki');
+  assert.equal(requested.searchParams.get('id'), 'Steam');
+  assert.match(app.fields.status.textContent, /Found Steam/);
+  assert.equal(app.requests.length, 2);
   app.context.infinityExplorer.close();
 });
 
+test('new discoveries ignores a target already in the collection', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.target.value = 'Steam';
+  app.buttons.discoveries.click();
+  await new Promise(setImmediate);
+  assert.equal(app.requests.length, 2);
+  app.context.infinityExplorer.close();
+});
 
 test('target hints match whole words rather than unrelated substrings', async () => {
   const app = setup();
