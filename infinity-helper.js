@@ -124,6 +124,26 @@
     const matched = queryWords.filter(word => nameSet.has(word)).length;
     return matched / queryWords.length;
   }
+  function similarName(candidate, target) {
+    const a = words(candidate), b = words(target);
+    if (!a.length || !b.length || candidate.toLowerCase() === target.toLowerCase()) return false;
+    const generic = new Set(['the', 'and', 'film', 'movie', 'series', 'story', 'game', 'part']);
+    const significant = b.filter(word => word.length >= 4 && !generic.has(word));
+    if (!significant.length) return false;
+    const shared = significant.filter(word => a.includes(word));
+    if (shared.length && shared.length / significant.length >= 0.5) return true;
+    // Allow a single insertion, deletion or substitution for long single words.
+    if (a.length !== 1 || b.length !== 1 || a[0].length < 5 || b[0].length < 5 || Math.abs(a[0].length - b[0].length) > 1) return false;
+    const left = a[0], right = b[0];
+    let i = 0, j = 0, edits = 0;
+    while (i < left.length && j < right.length) {
+      if (left[i] === right[j]) { i++; j++; continue; }
+      if (++edits > 1) return false;
+      if (left.length >= right.length) i++;
+      if (right.length >= left.length) j++;
+    }
+    return edits + (i < left.length || j < right.length ? 1 : 0) <= 1;
+  }
   function learnPair(a, b, isNew, isFirst) {
     for (const name of new Set([a, b])) {
       const record = learning.get(name) || { tries: 0, hits: 0, firsts: 0, firstObserved: 0 };
@@ -172,6 +192,17 @@
       const value = learning.get(name) || { tries: 0, hits: 0 };
       return (value.hits + 1) / (value.tries + 2) + confidenceBonus(value.tries, totalTrials); // smooth rewards and explore uncertainty
     };
+    // After crafting a related item, deliberately test it with other owned
+    // ingredients rather than immediately moving on to unrelated pairs.
+    const anchor = target && focus && focus.anchorRemaining > 0 && items.find(i => i.text === focus.anchor);
+    if (anchor) {
+      const options = items.filter(item => !tried.has(pairKey(anchor.text, item.text)));
+      if (options.length) {
+        options.sort((a, b) => (similarities.get(b.text) + rate(b.text)) - (similarities.get(a.text) + rate(a.text)));
+        return [anchor, options[Math.floor(Math.random() * Math.min(options.length, 5))]];
+      }
+      focus.anchorRemaining = 0;
+    }
     let best = null, bestScore = -Infinity;
     for (let i = 0; i < 160; i++) {
       const roll = Math.random();
@@ -288,7 +319,9 @@
       if (have.has(target.toLowerCase())) { plan = null; pause(`Found ${target}!`); return; }
       while (plan.steps.length && have.has(plan.steps[0].result.toLowerCase())) plan.steps.shift();
       if (!plan.steps.length && plan.related && have.has(plan.goal.toLowerCase())) {
-        log(`Related item ${plan.goal} is ready; exploring toward ${target}.`);
+        log(`Related item ${plan.goal} is ready; combining it with other items toward ${target}.`);
+        focus.anchor = have.get(plan.goal.toLowerCase()).text;
+        focus.anchorRemaining = 5;
         plan = null;
       } else if (!plan.steps.length) { pause('Recipe ended without its result. Find another recipe.'); return; }
     }
@@ -333,6 +366,7 @@
         throw new Error('No confirmed result from the game; the pair was not marked as tried.');
       }
       retry = null;
+      if (!plan && focus && focus.anchorRemaining > 0 && (a.text === focus.anchor || b.text === focus.anchor)) focus.anchorRemaining--;
       const key = pairKey(a.text, b.text);
       tried.add(key); count++;
       const name = result && result.text;
@@ -464,8 +498,24 @@
         }
         if (closed || version !== researchVersion) return;
         if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
+        // Search for close titles as well as relationships. Search results are
+        // only candidates: a missing recipe or close spelling proves nothing.
+        let similar = [];
+        try {
+          const search = new URLSearchParams({ action: 'query', list: 'search', srsearch: target,
+            srlimit: '5', format: 'json', formatversion: '2', origin: '*' });
+          const response = await window.fetch('https://en.wikipedia.org/w/api.php?' + search, { credentials: 'omit' });
+          if (response.ok) {
+            const body = await response.json();
+            const results = body && body.query && Array.isArray(body.query.search) ? body.query.search : [];
+            similar = results.map(row => row && row.title).filter(name => typeof name === 'string' && name.length <= 60 && similarName(name, target)).slice(0, 3);
+          }
+        } catch (_) { /* Continue with relationship hints. */ }
+        if (closed || version !== researchVersion) return;
+        if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
         const relationshipByName = new Map(related.map(row => [row.name.toLowerCase(), row.relationship]));
-        const candidates = [...related.map(row => row.name), ...links.map(link => link.title)];
+        for (const name of similar) if (!relationshipByName.has(name.toLowerCase())) relationshipByName.set(name.toLowerCase(), 'similar name');
+        const candidates = [...similar, ...related.map(row => row.name), ...links.map(link => link.title)];
         const terms = [...new Set(candidates.filter(name => typeof name === 'string' && name.length <= 60 &&
           !name.includes('(') && name.toLowerCase() !== target.toLowerCase()))].slice(0, 12);
         focus = { target, terms };
@@ -477,8 +527,14 @@
           if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
           if (relatedSteps) { plan = { target, goal: name, steps: relatedSteps, related: true, relationship: relationshipByName.get(name.toLowerCase()) || 'linked topic' }; break; }
         }
+        const ownedSimilar = !plan && similar.find(name => have.has(name.toLowerCase()));
+        if (ownedSimilar) {
+          const ownedItem = getItems().find(item => item.text.toLowerCase() === ownedSimilar.toLowerCase());
+          if (ownedItem) { focus.anchor = ownedItem.text; focus.anchorRemaining = 5; }
+        }
         const note = recipeUnavailable ? 'Recipe service unavailable' : 'No target recipe found';
         field('research').textContent = plan ? `${note}. Making related item ${plan.goal} (${plan.relationship}), then exploring toward ${target}.` :
+          ownedSimilar ? `${note}. Combining ${ownedSimilar}, which you already have, toward ${target}.` :
           `${note}. Exploring toward ${target}${terms.length ? ' using related words: ' + terms.join(', ') : wikiUnavailable ? ' (related-word research unavailable)' : ' (no related words found)'}.`;
 
       }

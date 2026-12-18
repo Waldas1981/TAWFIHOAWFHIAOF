@@ -440,3 +440,37 @@ test('related research considers characters before extra cast and explains the c
   assert.match(app.fields.research.textContent, /Steam \(character\)/);
   app.context.infinityExplorer.close();
 });
+
+test('finds a similar named item, crafts it, then combines that item', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.target.value = 'Dragon Ultra';
+  const original = app.context.fetch;
+  const searched = [];
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'neal.fun') return original(value);
+    if (url.hostname === 'en.wikipedia.org') {
+      const body = url.searchParams.get('list') === 'search' ? { query: { search: [{ title: 'Banana' }, { title: 'Dragon' }] } } : { query: { pages: [{ links: [] }] } };
+      return { ok: true, json: async () => body };
+    }
+    const name = url.searchParams.get('id'); searched.push(name);
+    return { ok: true, json: async () => ({ steps: name === 'Dragon' ? [{ a: { id: 'Water' }, b: { id: 'Fire' }, result: { id: 'Dragon' } }] : [] }) };
+  };
+  app.context.IC.craft = async (a, b) => {
+    app.requests.push([a, b]);
+    const name = app.requests.length === 2 ? 'Dragon' : 'Dragon Wave';
+    const item = { id: 10 + app.requests.length, text: name, emoji: '', recipes: [] };
+    app.context.IC.getItems().push(item);
+    return item;
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.deepEqual(searched, ['Dragon Ultra', 'Dragon']);
+  assert.match(app.fields.research.textContent, /Dragon \(similar name\)/);
+  app.timer();
+  await new Promise(setImmediate);
+  assert.equal(app.requests[2][0], 'Dragon');
+  app.context.infinityExplorer.close();
+});
