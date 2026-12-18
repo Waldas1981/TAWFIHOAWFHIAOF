@@ -26,6 +26,8 @@ Run `node --test tests/explorer.test.cjs`. The tests use a simulated game; they 
 
 ## Smart controls
 
-Open **Smart controls** in the panel to set automatic stop limits for attempts, items new to your collection, confirmed worldwide first discoveries, or elapsed minutes. Zero disables a limit. Limits are checked before and after each craft; they do not cancel a request already in flight. Minutes are measured from opening the helper, including paused time. To continue after a limit, raise or clear it and press Start.
+Open **Smart controls** in the panel to set automatic stop limits for attempts, items new to your collection, confirmed worldwide first discoveries, elapsed minutes, or attempts since the last item new to your collection. Zero disables a limit. Limits are checked before and after each craft; they do not cancel a request already in flight. Minutes are measured from opening the helper, including paused time. To continue after a limit, raise or clear it and press Start.
 
-You can exclude exact ingredient names (comma-separated) from exploration without deleting them; known recipe steps ignore exclusions. **Reset learning** clears success-rate learning only; **Clear log** clears the visible session log. Alt+Shift+P pauses or resumes. These controls reset when the helper is reloaded.
+You can exclude exact ingredient names (comma-separated) from exploration without deleting them; known recipe steps ignore exclusions. **Reset learning** clears success-rate learning only; **Clear log** clears the visible session log. Alt+Shift+P pauses or resumes. Speed, goal, exclusions and stop limits are saved separately for each game save when you change them; counters and elapsed time reset when the helper is reloaded.
+
+Use **Goal** to favor first discoveries or items new to your collection, or leave it on Balanced. This changes the selection heuristic, not the game’s results. Search the collection in the panel or download a JSON list of the full visible collection; that list is not a complete game-save backup.

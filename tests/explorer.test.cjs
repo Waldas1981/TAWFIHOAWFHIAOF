@@ -6,10 +6,10 @@ const fs = require('node:fs');
 const script = fs.readFileSync('infinity-helper.js', 'utf8');
 
 function setup({ fail = false, first = false } = {}) {
-  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'exclude'].map(k => [k, {
-    textContent: '', value: '', children: [], prepend(line) { this.children.unshift(line); },
+  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude', 'goal', 'collectionSearch'].map(k => [k, {
+    textContent: '', value: '', children: [], listeners: {}, prepend(line) { this.children.unshift(line); }, addEventListener(type, fn) { this.listeners[type] = fn; },
   }]));
-  const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'discoveries', 'export', 'resetLearning', 'clearLog'].map(k => [k, {
+  const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'discoveries', 'export', 'resetLearning', 'clearLog', 'exportCollection'].map(k => [k, {
     textContent: '', click() { this.onclick(); },
   }]));
   const panel = { style: {}, querySelector(s) { const key = s.match(/"(.*?)"/)[1]; return s.includes('data-field') ? fields[key] : buttons[key]; }, remove() {} };
@@ -260,4 +260,41 @@ test('new-item and first-discovery limits use separate counters', async () => {
   await new Promise(setImmediate);
   assert.match(first.fields.status.textContent, /first-discovery limit/);
   first.context.infinityExplorer.close();
+});
+
+
+test('dry attempt limit stops a dry streak', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.fields.maxDry.value = '1';
+  app.timer();
+  await new Promise(setImmediate);
+  assert.match(app.fields.status.textContent, /dry-attempt limit/);
+  app.context.infinityExplorer.close();
+});
+
+test('collection search filters displayed items and can export the full collection', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.fields.collectionSearch.value = 'steam';
+  app.fields.collectionSearch.listeners.input();
+  assert.match(app.fields.collection.textContent, /Steam/);
+  assert.doesNotMatch(app.fields.collection.textContent, /Water/);
+  app.buttons.exportCollection.click();
+  assert.equal(app.downloaded, 'infinite-craft-collection.json');
+  const data = JSON.parse(await app.blob.text());
+  assert.ok(data.items.some(item => item.text === 'Water'));
+  app.context.infinityExplorer.close();
+});
+
+test('goal and stop controls are saved separately per game save', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.fields.goal.value = 'first';
+  app.fields.maxAttempts.value = '20';
+  app.fields.goal.listeners.change();
+  const saved = JSON.parse(app.saved['infinity-explorer-settings-v1-0']);
+  assert.equal(saved.goal, 'first');
+  assert.equal(saved.maxAttempts, '20');
+  app.context.infinityExplorer.close();
 });

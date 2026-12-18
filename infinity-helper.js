@@ -15,6 +15,7 @@
   const storageKey = 'infinity-explorer-pairs-v1-' + save;
   const learningKey = 'infinity-explorer-learning-v1-' + save;
   const firstsKey = 'infinity-explorer-firsts-v1-' + save;
+  const settingsKey = 'infinity-explorer-settings-v1-' + save;
   let firstHistory = [];
   try {
     const saved = JSON.parse(localStorage.getItem(firstsKey) || '[]');
@@ -41,7 +42,7 @@
   let researchVersion = 0, searching = false;
   const panel = document.createElement('div');
   panel.id = 'infinity-explorer-panel';
-  panel.style.cssText = 'position:fixed;z-index:2147483647;top:12px;left:12px;width:310px;max-width:calc(100vw - 40px);background:#172033;color:#fff;border:1px solid #64748b;border-radius:12px;padding:14px;font:14px/1.4 system-ui,sans-serif;box-shadow:0 8px 30px #0006';
+  panel.style.cssText = 'position:fixed;z-index:2147483647;top:12px;left:12px;width:310px;max-width:calc(100vw - 40px);max-height:calc(100vh - 52px);overflow:auto;background:#172033;color:#fff;border:1px solid #64748b;border-radius:12px;padding:14px;font:14px/1.4 system-ui,sans-serif;box-shadow:0 8px 30px #0006';
   panel.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong>🔎 Infinity Explorer</strong><button data-action="close" title="Close">✕</button></div>
     <p style="margin:8px 0">Automatically combines items from your game collection.</p>
     <label>Optional target <input data-field="target" placeholder="e.g. Dragon" style="box-sizing:border-box;width:100%;margin:4px 0 8px;padding:6px"></label>
@@ -51,15 +52,17 @@
       <label>Stop after new items <input data-field="maxNew" type="number" min="0" value="0" style="width:60px"></label><br>
       <label>Stop after first discoveries <input data-field="maxFirst" type="number" min="0" value="0" style="width:60px"></label><br>
       <label>Stop after minutes <input data-field="maxMinutes" type="number" min="0" value="0" style="width:60px"></label><br>
+      <label>Stop after dry attempts <input data-field="maxDry" type="number" min="0" value="0" style="width:60px"></label><br>
       <small>Zero means no limit. Time is measured since the helper opened.</small><br>
       <label>Exclude ingredients from exploration (comma-separated)<input data-field="exclude" placeholder="e.g. Water, Fire" style="box-sizing:border-box;width:100%"></label>
       <button data-action="resetLearning">Reset learning</button> <button data-action="clearLog">Clear log</button>
       <small>Shortcut: Alt+Shift+P pauses or resumes.</small>
     </details>
+    <label>Goal <select data-field="goal"><option value="balanced">Balanced</option><option value="first">First discoveries</option><option value="new">New to my collection</option></select></label>
     <label style="display:block;margin:6px 0">Speed <select data-field="speed"><option value="2000">Balanced (2 sec)</option><option value="1000">Fast (1 sec)</option><option value="5000">Gentle (5 sec)</option></select></label>
     <div style="display:flex;gap:6px"><button data-action="toggle">▶ Start</button><button data-action="clear" title="Forget tried pairs for this save">Forget tried pairs</button></div>
     <p data-field="status" role="status" style="margin:9px 0">Paused.</p>
-    <div data-field="stats" style="color:#cbd5e1"></div><details style="margin-top:6px"><summary>🏆 First discovery history</summary><button data-action="export">Download history</button><div data-field="firsts" style="max-height:120px;overflow:auto;overflow-wrap:anywhere"></div></details><details style="margin-top:6px"><summary>Your collection</summary><div data-field="collection" style="max-height:100px;overflow:auto;overflow-wrap:anywhere"></div></details><div data-field="log" style="margin-top:8px;max-height:150px;overflow:auto;overflow-wrap:anywhere;color:#dbeafe"></div>`;
+    <div data-field="stats" style="color:#cbd5e1"></div><details style="margin-top:6px"><summary>🏆 First discovery history</summary><button data-action="export">Download history</button><div data-field="firsts" style="max-height:120px;overflow:auto;overflow-wrap:anywhere"></div></details><details style="margin-top:6px"><summary>Your collection</summary><input data-field="collectionSearch" placeholder="Search collection" style="box-sizing:border-box;width:100%"><button data-action="exportCollection">Download collection</button><div data-field="collection" style="max-height:100px;overflow:auto;overflow-wrap:anywhere"></div></details><div data-field="log" style="margin-top:8px;max-height:150px;overflow:auto;overflow-wrap:anywhere;color:#dbeafe"></div>`;
   document.body.appendChild(panel);
   const field = name => panel.querySelector(`[data-field="${name}"]`);
   const button = action => panel.querySelector(`[data-action="${action}"]`);
@@ -67,7 +70,9 @@
   const stats = () => {
     const items = getItems();
     field('stats').textContent = `${items.length} items in your game · ${count} tried this session · ${newItems} new to you · ${firstDiscoveries} confirmed first discoveries · ${tried.size} pairs remembered · ${dryStreak} attempts since a new item`;
-    field('collection').textContent = items.map(i => `${i.emoji || ''} ${i.text}`).join(' · ');
+    const query = field('collectionSearch').value.trim().toLowerCase();
+    const shown = query ? items.filter(i => i.text.toLowerCase().includes(query)) : items;
+    field('collection').textContent = shown.length ? shown.map(i => `${i.emoji || ''} ${i.text}`).join(' · ') : 'No matching items.';
     field('firsts').textContent = firstHistory.length ? firstHistory.slice().reverse().map(row => `${row.a} + ${row.b} → ${row.result}`).join(' · ') : 'No confirmed first discoveries recorded by this helper yet.';
   };
   function log(text) {
@@ -157,8 +162,11 @@
         const value = learning.get(name) || { tries: 0, firsts: 0 };
         return (value.firsts + 0.25) / (value.tries + 5);
       };
-      const score = rate(a.text) + rate(b.text) + targetScore * 3 +
-        (firstRate(a.text) + firstRate(b.text)) * 2 +
+      const goal = field('goal').value;
+      const firstWeight = goal === 'first' ? 5 : goal === 'new' ? 0.5 : 2;
+      const newWeight = goal === 'first' ? 0.6 : 1;
+      const score = (rate(a.text) + rate(b.text)) * newWeight + targetScore * 3 +
+        (firstRate(a.text) + firstRate(b.text)) * firstWeight +
         (target ? 0 : (discoveryPotential(a) + discoveryPotential(b) +
           explorationBonus(a.text, dryStreak) + explorationBonus(b.text, dryStreak))) +
         (recentSet.has(a.text) || recentSet.has(b.text) ? 0.2 : 0);
@@ -221,6 +229,7 @@
     if (count >= limit('maxAttempts')) return 'attempt limit';
     if (newItems >= limit('maxNew')) return 'new-item limit';
     if (firstDiscoveries >= limit('maxFirst')) return 'first-discovery limit';
+    if (dryStreak >= limit('maxDry')) return 'dry-attempt limit';
     if ((Date.now() - sessionStarted) / 60000 >= limit('maxMinutes')) return 'time limit';
     return null;
   }
@@ -399,15 +408,21 @@
     running = true; button('toggle').textContent = '⏸ Pause';
     if (!busy) tick(); else status('Finishing the current combination…');
   };
+  function downloadJSON(name, data) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url; link.download = name; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  button('exportCollection').onclick = () => {
+    downloadJSON('infinite-craft-collection.json', {
+      save, exportedAt: new Date().toISOString(),
+      items: getItems().map(item => ({ text: item.text, emoji: item.emoji || '', firstDiscovery: item.discovery === true }))
+    });
+  };
   button('export').onclick = () => {
     if (!firstHistory.length) { status('No confirmed first discoveries to download yet.'); return; }
-    const text = JSON.stringify({ save, firstDiscoveries: firstHistory }, null, 2);
-    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'infinite-craft-first-discoveries.json';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadJSON('infinite-craft-first-discoveries.json', { save, firstDiscoveries: firstHistory });
   };
   button('resetLearning').onclick = () => {
     if (!confirm('Reset ingredient success rates for this save? Your items, discoveries and tried pairs will be kept.')) return;
@@ -428,6 +443,26 @@
   };
   function close() { closed = true; pause(); document.removeEventListener('keydown', onKey); if (window.fetch === wrappedFetch) window.fetch = originalFetch; panel.remove(); if (window.infinityExplorer === api) delete window.infinityExplorer; }
   button('close').onclick = close;
+  // Save only helper controls, not the target or collection, separately per save.
+  const settingsFields = ['speed', 'goal', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude'];
+  try {
+    const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}');
+    for (const name of settingsFields) {
+      const value = saved[name];
+      if (typeof value !== 'string' || value.length > 500) continue;
+      if (name === 'speed' && !['1000', '2000', '5000'].includes(value)) continue;
+      if (name === 'goal' && !['balanced', 'first', 'new'].includes(value)) continue;
+      if (name.startsWith('max') && value !== '' && (!Number.isFinite(Number(value)) || Number(value) < 0)) continue;
+      field(name).value = value;
+    }
+  } catch (_) { /* Defaults are safe when storage is unavailable. */ }
+  function saveSettings() {
+    try {
+      localStorage.setItem(settingsKey, JSON.stringify(Object.fromEntries(settingsFields.map(name => [name, field(name).value]))));
+    } catch (_) { status('Unable to save controls; they will reset on reload.'); }
+  }
+  for (const name of settingsFields) field(name).addEventListener('change', saveSettings);
+  field('collectionSearch').addEventListener('input', stats);
   const api = { close, pause, start: () => { if (!running) button('toggle').click(); } };
   window.infinityExplorer = api;
   stats();
