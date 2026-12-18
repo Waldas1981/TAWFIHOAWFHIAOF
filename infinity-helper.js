@@ -25,7 +25,12 @@
   try {
     const saved = JSON.parse(localStorage.getItem(learningKey) || '[]');
     if (Array.isArray(saved)) for (const row of saved) {
-      if (Array.isArray(row) && typeof row[0] === 'string' && Number.isFinite(row[1]) && Number.isFinite(row[2]) && row[1] >= 0 && row[2] >= 0 && row[2] <= row[1]) learning.set(row[0], { tries: row[1], hits: row[2], firsts: Number.isFinite(row[3]) && row[3] >= 0 && row[3] <= row[1] ? row[3] : 0 });
+      if (Array.isArray(row) && typeof row[0] === 'string' && Number.isFinite(row[1]) && Number.isFinite(row[2]) && row[1] >= 0 && row[2] >= 0 && row[2] <= row[1]) {
+        const firsts = Number.isFinite(row[3]) && row[3] >= 0 && row[3] <= row[1] ? row[3] : 0;
+        // Older versions did not track whether first-discovery status was observed.
+        const firstObserved = Number.isFinite(row[4]) && row[4] >= firsts && row[4] <= row[1] ? row[4] : firsts;
+        learning.set(row[0], { tries: row[1], hits: row[2], firsts, firstObserved });
+      }
     }
   } catch (_) { /* Learning will remain in memory. */ }
   let tried = new Set();
@@ -71,7 +76,7 @@
   const status = text => { field('status').textContent = text; };
   const stats = () => {
     const items = getItems();
-    field('stats').textContent = `${items.length} items in your game · ${count} tried this session · ${newItems} new to you · ${firstDiscoveries} confirmed first discoveries · ${tried.size} pairs remembered · ${dryStreak} attempts since a new item`;
+    field('stats').textContent = `${items.length} items in your game · ${count} tried this session · ${newItems} new to you · ${firstDiscoveries} confirmed first discoveries · ${learning.size} ingredients learned · ${tried.size} pairs remembered · ${dryStreak} attempts since a new item`;
     const query = field('collectionSearch').value.trim().toLowerCase();
     const shown = query ? items.filter(i => i.text.toLowerCase().includes(query)) : items;
     field('collection').textContent = shown.length ? shown.map(i => `${i.emoji || ''} ${i.text}`).join(' · ') : 'No matching items.';
@@ -102,7 +107,7 @@
   function persist() {
     try {
       localStorage.setItem(storageKey, JSON.stringify([...tried]));
-      localStorage.setItem(learningKey, JSON.stringify([...learning].map(([name, value]) => [name, value.tries, value.hits, value.firsts])));
+      localStorage.setItem(learningKey, JSON.stringify([...learning].map(([name, value]) => [name, value.tries, value.hits, value.firsts, value.firstObserved])));
       localStorage.setItem(firstsKey, JSON.stringify(firstHistory));
     }
     catch (_) { status('Storage unavailable: tried pairs will be forgotten on reload.'); }
@@ -121,10 +126,11 @@
   }
   function learnPair(a, b, isNew, isFirst) {
     for (const name of new Set([a, b])) {
-      const record = learning.get(name) || { tries: 0, hits: 0, firsts: 0 };
+      const record = learning.get(name) || { tries: 0, hits: 0, firsts: 0, firstObserved: 0 };
       record.tries++;
       if (isNew) record.hits++;
-      if (isFirst) record.firsts++;
+      if (isFirst !== null) record.firstObserved++;
+      if (isFirst === true) record.firsts++;
       learning.set(name, record);
     }
   }
@@ -146,6 +152,11 @@
     const record = learning.get(name);
     return 1 / (1 + (record ? record.tries : 0));
   }
+  // UCB-inspired uncertainty bonus: favor less-tested ingredients as well as
+  // high observed hit rates. This is a heuristic, not a statistical guarantee.
+  function confidenceBonus(tries, total) {
+    return Math.min(0.8, 0.18 * Math.sqrt(Math.log(total + 2) / (tries + 1)));
+  }
   function choose(items, target) {
     const random = list => list[Math.floor(Math.random() * list.length)];
     const recentSet = new Set(recent);
@@ -156,9 +167,10 @@
     const matches = target ? items.filter(i => similarities.get(i.text) > 0.15) : [];
     const fresh = recent.length ? items.filter(i => recentSet.has(i.text)) : [];
     const unusual = !target ? items.filter(item => discoveryPotential(item) >= 0.3) : [];
+    const totalTrials = [...learning.values()].reduce((sum, value) => sum + value.tries, 0);
     const rate = name => {
       const value = learning.get(name) || { tries: 0, hits: 0 };
-      return (value.hits + 1) / (value.tries + 2); // smoothing keeps untried items viable
+      return (value.hits + 1) / (value.tries + 2) + confidenceBonus(value.tries, totalTrials); // smooth rewards and explore uncertainty
     };
     let best = null, bestScore = -Infinity;
     for (let i = 0; i < 160; i++) {
@@ -171,8 +183,8 @@
       // Prefer ingredients with past first discoveries, but smooth the score so
       // unfamiliar ingredients still get explored; first discoveries are rare.
       const firstRate = name => {
-        const value = learning.get(name) || { tries: 0, firsts: 0 };
-        return (value.firsts + 0.25) / (value.tries + 5);
+        const value = learning.get(name) || { firstObserved: 0, firsts: 0 };
+        return (value.firsts + 0.25) / (value.firstObserved + 5);
       };
       const goal = field('goal').value;
       const firstWeight = goal === 'first' ? 5 : goal === 'new' ? 0.5 : 2;
@@ -220,7 +232,7 @@
           if (!response.ok) return { error: `Server returned HTTP ${response.status}`, status: response.status };
           const data = await response.clone().json();
           if (typeof data.result !== 'string' || !data.result.trim()) return { error: 'Unexpected server response' };
-          return { name: data.result, first: data.isNew === true };
+          return { name: data.result, first: data.isNew === true, firstKnown: typeof data.isNew === 'boolean' };
         }).catch(() => ({ error: 'Could not read the game response' }));
       }
     } catch (_) { /* An unrelated request. */ }
@@ -326,7 +338,7 @@
       const name = result && result.text;
       const isNew = name && !items.some(x => x.text === name);
       const isFirst = !!(response && response.first);
-      learnPair(a.text, b.text, !!isNew, isFirst);
+      learnPair(a.text, b.text, !!isNew, response && response.firstKnown ? isFirst : null);
       if (isFirst && name) {
         firstDiscoveries++;
         firstHistory.push({ result: name, a: a.text, b: b.text, time: new Date().toISOString() });

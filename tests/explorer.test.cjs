@@ -35,7 +35,7 @@ function setup({ fail = false, first = false, failCode = 429 } = {}) {
     if (!r.ok) return null;
     const item = { id: 3, text: 'Steam', emoji: '☁️', recipes: [] }; items.push(item); return item;
   } };
-  vm.runInNewContext(script.replace('  function learnPair(a, b, isNew, isFirst) {', '  window.__testRelevance = relevance;\n  function learnPair(a, b, isNew, isFirst) {').replace('  function choose(items, target) {', '  window.__testDiscoveryPotential = discoveryPotential; window.__testExplorationBonus = explorationBonus;\n  function choose(items, target) {'), context);
+  vm.runInNewContext(script.replace('  function learnPair(a, b, isNew, isFirst) {', '  window.__testRelevance = relevance;\n  function learnPair(a, b, isNew, isFirst) {').replace('  function choose(items, target) {', '  window.__testDiscoveryPotential = discoveryPotential; window.__testExplorationBonus = explorationBonus; window.__testConfidenceBonus = confidenceBonus;\n  function choose(items, target) {'), context);
   return { context, fields, buttons, requests, saved, get timer() { return timer; }, get wait() { return wait; }, get downloaded() { return downloaded; }, get blob() { return blob; } };
 }
 
@@ -360,5 +360,24 @@ test('failed recipe and encyclopedia lookups still permit targeted exploration',
   await new Promise(setImmediate);
   assert.match(app.fields.research.textContent, /Recipe service unavailable.*Exploring toward Never Seen Before/);
   assert.equal(app.requests.length, 2);
+  app.context.infinityExplorer.close();
+});
+
+
+test('uncertainty bonus favors less-tested ingredients and is bounded', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  const bonus = app.context.__testConfidenceBonus;
+  assert.ok(bonus(0, 100) > bonus(50, 100));
+  assert.ok(bonus(0, 1e100) <= 0.8);
+  app.context.infinityExplorer.close();
+});
+
+test('unconfirmed first-discovery status is not learned as a negative', async () => {
+  const app = setup({ first: null });
+  await new Promise(setImmediate);
+  const rows = JSON.parse(app.saved['infinity-explorer-learning-v1-0']);
+  assert.ok(rows.every(row => row[3] === 0 && row[4] === 0));
+  assert.match(app.fields.stats.textContent, /0 confirmed first discoveries/);
   app.context.infinityExplorer.close();
 });
