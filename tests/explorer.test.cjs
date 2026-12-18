@@ -671,3 +671,23 @@ test('a target recipe server 500 switches to alternatives without losing the tar
   assert.equal(app.fields.target.value, 'Spider-Man: Brand New Day');
   app.context.infinityExplorer.close();
 });
+
+test('target-specific server errors record the actual pair without recording a craft', async () => {
+  const app = setup({ fail: true, failCode: 500 });
+  app.context.infinityExplorer.pause();
+  await new Promise(setImmediate);
+  const original = app.context.fetch;
+  app.context.fetch = async url => {
+    if (new URL(url).hostname === 'neal.fun') return original(url);
+    return { ok: true, json: async () => ({ steps: [{ a: { id: 'Water' }, b: { id: 'Fire' }, result: { id: 'Spider-Man: Brand New Day' } }] }) };
+  };
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.match(app.fields.status.textContent, /HTTP 500 for Water \+ Fire/);
+  app.fields.logFilter.value = 'error';
+  app.fields.logFilter.listeners.change();
+  assert.ok(app.fields.log.children.some(line => /Water \+ Fire.*Spider-Man: Brand New Day.*No result was recorded/.test(line.textContent)));
+  assert.equal(app.saved['infinity-explorer-pairs-v1-0'], undefined);
+  app.context.infinityExplorer.close();
+});

@@ -32,7 +32,7 @@ You can exclude exact ingredient names (comma-separated) from exploration withou
 
 Use **Goal** to favor first discoveries or items new to your collection, or leave it on Balanced. This changes the selection heuristic, not the game’s results. Search the collection in the panel or download a JSON list of the full visible collection; that list is not a complete game-save backup.
 
-While paused, **One step** performs one combination and pauses again. In Smart controls, choose **After first discovery → Pause** to stop whenever the game confirms a worldwide first. The Activity filter can show first discoveries, new-to-you items, or Nothing results; **Download activity** exports up to the latest 300 session entries (regardless of the filter). The panel displays up to 50 matching entries. Clearing the log also clears the session activity available to download, but not saved first-discovery history.
+While paused, **One step** performs one combination and pauses again. In Smart controls, choose **After first discovery → Pause** to stop whenever the game confirms a worldwide first. The Activity filter can show first discoveries, new-to-you items, Nothing results, or server errors (including the ingredient pair and target); **Download activity** exports up to the latest 300 session entries (regardless of the filter). The panel displays up to 50 matching entries. Clearing the log also clears the session activity available to download, but not saved first-discovery history.
 
 ## How the learning works
 

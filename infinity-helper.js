@@ -73,7 +73,7 @@
     <label style="display:block;margin:6px 0">Speed <select data-field="speed"><option value="1000">Fast (1 sec)</option><option value="2000">Balanced (2 sec)</option><option value="5000">Gentle (5 sec)</option></select></label>
     <div style="display:flex;gap:6px"><button data-action="toggle">▶ Start</button><button data-action="step" title="Try one pair while paused">One step</button><button data-action="clear" title="Forget tried pairs for this save">Forget tried pairs</button></div>
     <p data-field="status" role="status" style="margin:9px 0">Paused.</p>
-    <div data-field="stats" style="color:#cbd5e1"></div><details style="margin-top:6px"><summary>🏆 First discovery history</summary><button data-action="export">Download history</button><div data-field="firsts" style="max-height:120px;overflow:auto;overflow-wrap:anywhere"></div></details><details style="margin-top:6px"><summary>Your collection</summary><input data-field="collectionSearch" placeholder="Search collection" style="box-sizing:border-box;width:100%"><button data-action="exportCollection">Download collection</button><div data-field="collection" style="max-height:100px;overflow:auto;overflow-wrap:anywhere"></div></details><div style="margin-top:8px"><label>Activity <select data-field="logFilter"><option value="all">All</option><option value="first">First discoveries</option><option value="new">New items</option><option value="nothing">Nothing</option></select></label> <button data-action="exportLog">Download activity</button></div><div data-field="log" style="margin-top:8px;max-height:150px;overflow:auto;overflow-wrap:anywhere;color:#dbeafe"></div>`;
+    <div data-field="stats" style="color:#cbd5e1"></div><details style="margin-top:6px"><summary>🏆 First discovery history</summary><button data-action="export">Download history</button><div data-field="firsts" style="max-height:120px;overflow:auto;overflow-wrap:anywhere"></div></details><details style="margin-top:6px"><summary>Your collection</summary><input data-field="collectionSearch" placeholder="Search collection" style="box-sizing:border-box;width:100%"><button data-action="exportCollection">Download collection</button><div data-field="collection" style="max-height:100px;overflow:auto;overflow-wrap:anywhere"></div></details><div style="margin-top:8px"><label>Activity <select data-field="logFilter"><option value="all">All</option><option value="first">First discoveries</option><option value="new">New items</option><option value="nothing">Nothing</option><option value="error">Server errors</option></select></label> <button data-action="exportLog">Download activity</button></div><div data-field="log" style="margin-top:8px;max-height:150px;overflow:auto;overflow-wrap:anywhere;color:#dbeafe"></div>`;
   document.body.appendChild(panel);
   const field = name => panel.querySelector(`[data-field="${name}"]`);
   const button = action => panel.querySelector(`[data-action="${action}"]`);
@@ -431,6 +431,7 @@
         const observed = responseForPair ? await responseForPair : null;
         if (closed) return;
         const code = error.status || (observed && observed.status);
+        if (code) log(`Server HTTP ${code} for ${a.text} + ${b.text}${target ? ' while looking for ' + target : ''}. No result was recorded.`, 'error');
         if (running && !singleStep && [500, 502, 503, 504].includes(code) &&
             field('serverErrorAction').value !== 'pause' && consecutiveServerFailures === 0) {
           // A server failure is not Nothing and is not saved as a tried pair.
@@ -447,19 +448,19 @@
                 .sort((x, y) => embeddedExcess(x.text, target) - embeddedExcess(y.text, target))[0];
               if (close) { focus.anchor = close.text; focus.anchorRemaining = 5; }
             }
-            status(`Game server HTTP ${code}. Recipe step failed; searching alternatives for ${target} after ${delay() / 1000} seconds.`);
+            status(`Game server HTTP ${code} for ${a.text} + ${b.text}. Recipe step failed; searching alternatives for ${target} after ${delay() / 1000} seconds.`);
           } else {
-            status(`Game server HTTP ${code}. Trying another pair after the normal ${delay() / 1000}-second wait.`);
+            status(`Game server HTTP ${code} for ${a.text} + ${b.text}. Trying another pair after ${delay() / 1000} seconds.`);
           }
         } else if (running && !singleStep && [500, 502, 503, 504].includes(code) &&
                    field('serverErrorAction').value !== 'pause' && consecutiveServerFailures === 1 && !recoveryUsed) {
           // One bounded recovery attempt, not a loop against an unhealthy server.
           temporarilyBlocked.set(pairKey(a.text, b.text), Date.now() + 10 * 60000);
           consecutiveServerFailures++; recoveryUsed = true; recoveryWait = 60000;
-          status(`Game server HTTP ${code} again. Cooling down for 60 seconds, then trying once more.`);
+          status(`Game server HTTP ${code} for ${a.text} + ${b.text} again. Cooling down for 60 seconds, then trying once more.`);
         } else {
           console.error('Infinity Explorer:', error);
-          pause(code ? `Game server HTTP ${code} keeps failing. Paused. Try combining two basic items manually; if that fails, try again later.` : `Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`);
+          pause(code ? `Game server HTTP ${code} for ${a.text} + ${b.text}. Paused after repeated errors. Check Activity → Server errors for failed pairs.` : `Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`);
         }
       }
     } finally {
