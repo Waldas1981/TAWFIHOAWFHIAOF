@@ -36,7 +36,7 @@
   const pairKey = (a, b) => JSON.stringify([a, b].sort());
   let running = false, closed = false, busy = false, timer = null, count = 0, newItems = 0, firstDiscoveries = 0;
   let recent = [];
-  let dryStreak = 0, singleStep = false;
+  let dryStreak = 0, singleStep = false, retry = null;
   let sessionLog = [];
   const sessionStarted = Date.now();
   let plan = null, focus = null;
@@ -94,6 +94,7 @@
   }
   function pause(message = 'Paused.') {
     running = false;
+    retry = null;
     clearTimeout(timer);
     button('toggle').textContent = '▶ Start';
     status(message);
@@ -216,7 +217,7 @@
       const first = url.searchParams.get('first'), second = url.searchParams.get('second');
       if (activePair && first && second && url.pathname.endsWith('/infinite-craft/pair') && pairKey(first, second) === activePair) {
         responseForPair = Promise.resolve(result).then(async response => {
-          if (!response.ok) return { error: `Server returned HTTP ${response.status}` };
+          if (!response.ok) return { error: `Server returned HTTP ${response.status}`, status: response.status };
           const data = await response.clone().json();
           if (typeof data.result !== 'string' || !data.result.trim()) return { error: 'Unexpected server response' };
           return { name: data.result, first: data.isNew === true };
@@ -292,6 +293,15 @@
       pair = choose(pool, target);
       if (!pair) { pause('All allowed pairs in this collection have been tried.'); return; }
     }
+    if (retry) {
+      const available = new Map(items.map(item => [item.text, item]));
+      const exclusions = new Set(field('exclude').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean));
+      const sameContext = retry.target === target && retry.expected === expected &&
+        available.has(retry.a) && available.has(retry.b) &&
+        (plan || (!exclusions.has(retry.a.toLowerCase()) && !exclusions.has(retry.b.toLowerCase())));
+      if (sameContext) pair = [available.get(retry.a), available.get(retry.b)];
+      else retry = null;
+    }
     const [a, b] = pair;
     status(`Trying ${a.text} + ${b.text}…`);
     busy = true;
@@ -306,10 +316,11 @@
       const result = game ? crafted && crafted.instance : crafted;
       const response = responseForPair ? await responseForPair : null;
       if (closed) return;
-      if (response && response.error) throw new Error(response.error);
+      if (response && response.error) { const error = new Error(response.error); error.status = response.status; throw error; }
       if (!result && (!response || response.name !== 'Nothing')) {
         throw new Error('No confirmed result from the game; the pair was not marked as tried.');
       }
+      retry = null;
       const key = pairKey(a.text, b.text);
       tried.add(key); count++;
       const name = result && result.text;
@@ -331,11 +342,25 @@
       else if (singleStep) pause('One step complete.');
       else if (running && !checkStop()) status(`Running${!target && dryStreak >= 12 ? ' — trying less-used ingredients after a dry spell' : ''}. Waiting ${delay() / 1000} seconds.`);
     } catch (error) {
-      if (!closed) { console.error('Infinity Explorer:', error); pause(`Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`); }
+      if (!closed) {
+        // Some game versions throw before returning the observed HTTP response.
+        const observed = responseForPair ? await responseForPair : null;
+        if (closed) return;
+        const code = error.status || (observed && observed.status);
+        const attempts = retry ? retry.attempts : 0;
+        if (running && !singleStep && [500, 502, 503, 504].includes(code) && attempts < 2) {
+          retry = { a: a.text, b: b.text, target, expected, attempts: attempts + 1 };
+          const wait = retry.attempts === 1 ? 10 : 30;
+          status(`Game server HTTP ${code}. Retrying this pair in ${wait} seconds (${retry.attempts}/2).`);
+        } else {
+          console.error('Infinity Explorer:', error);
+          pause(`Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`);
+        }
+      }
     } finally {
       activePair = null; responseForPair = null;
       busy = false; singleStep = false;
-      if (running && !closed) timer = setTimeout(tick, delay());
+      if (running && !closed) timer = setTimeout(tick, retry ? (retry.attempts === 1 ? 10000 : 30000) : delay());
     }
   }
   // Recipe service receives only the requested item name, not the save.
@@ -363,7 +388,8 @@
             !steps.some(step => step.result.toLowerCase() === name.toLowerCase())) return null;
         return steps;
       }
-      const steps = await recipeFor(target);
+      let steps = null, recipeUnavailable = false;
+      try { steps = await recipeFor(target); } catch (_) { recipeUnavailable = true; }
       if (closed || version !== researchVersion) return;
       if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
       if (steps) {
@@ -374,9 +400,12 @@
         // Wikipedia links are contextual hints, not evidence of a game recipe.
         const params = new URLSearchParams({ action: 'query', format: 'json', formatversion: '2',
           prop: 'links', plnamespace: '0', pllimit: '20', redirects: '1', titles: target, origin: '*' });
-        const wiki = await window.fetch('https://en.wikipedia.org/w/api.php?' + params, { credentials: 'omit' });
-        if (!wiki.ok) throw new Error('Related-word research failed (HTTP ' + wiki.status + ')');
-        const data = await wiki.json();
+        let data = null, wikiUnavailable = false;
+        try {
+          const wiki = await window.fetch('https://en.wikipedia.org/w/api.php?' + params, { credentials: 'omit' });
+          if (!wiki.ok) throw new Error('Related-word research unavailable');
+          data = await wiki.json();
+        } catch (_) { wikiUnavailable = true; }
         if (closed || version !== researchVersion) return;
         if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
         const page = data && data.query && data.query.pages && data.query.pages[0];
@@ -386,14 +415,17 @@
           !name.includes('(') && name.toLowerCase() !== target.toLowerCase()).slice(0, 12);
         focus = { target, terms };
         // At most three community lookups, and never look up the same item twice.
-        for (const name of [...new Set(terms.filter(name => !have.has(name.toLowerCase())))].slice(0, 3)) {
-          const relatedSteps = await recipeFor(name);
+        for (const name of (recipeUnavailable ? [] : [...new Set(terms.filter(name => !have.has(name.toLowerCase())))].slice(0, 3))) {
+          let relatedSteps;
+          try { relatedSteps = await recipeFor(name); } catch (_) { recipeUnavailable = true; break; }
           if (closed || version !== researchVersion) return;
           if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
           if (relatedSteps) { plan = { target, goal: name, steps: relatedSteps, related: true }; break; }
         }
-        field('research').textContent = plan ? `No target recipe found. Making related item ${plan.goal}, then exploring toward ${target}.` :
-          `No target recipe found. Exploring toward ${target}${terms.length ? ' using related words: ' + terms.join(', ') : ' (no related words found)'}.`;
+        const note = recipeUnavailable ? 'Recipe service unavailable' : 'No target recipe found';
+        field('research').textContent = plan ? `${note}. Making related item ${plan.goal}, then exploring toward ${target}.` :
+          `${note}. Exploring toward ${target}${terms.length ? ' using related words: ' + terms.join(', ') : wikiUnavailable ? ' (related-word research unavailable)' : ' (no related words found)'}.`;
+
       }
       searching = false;
       button('toggle').click();

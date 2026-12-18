@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const script = fs.readFileSync('infinity-helper.js', 'utf8');
 
-function setup({ fail = false, first = false } = {}) {
+function setup({ fail = false, first = false, failCode = 429 } = {}) {
   const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude', 'goal', 'collectionSearch', 'firstAction', 'logFilter'].map(k => [k, {
     textContent: '', value: '', children: [], listeners: {}, replaceChildren() { this.children = []; }, prepend(line) { this.children.unshift(line); }, addEventListener(type, fn) { this.listeners[type] = fn; },
   }]));
@@ -28,7 +28,7 @@ function setup({ fail = false, first = false } = {}) {
     setTimeout: (fn, ms) => { timer = fn; wait = ms; return 1; }, clearTimeout: () => { timer = null; },
   };
   context.window = context;
-  context.fetch = async () => ({ ok: !fail, status: fail ? 429 : 200, clone: () => ({ json: async () => ({ result: 'Steam', isNew: first }) }) });
+  context.fetch = async () => ({ ok: !fail, status: fail ? failCode : 200, clone: () => ({ json: async () => ({ result: 'Steam', isNew: first }) }) });
   context.IC = { getCurrentSave: () => 0, getItems: () => items, async craft(a, b) {
     requests.push([a, b]);
     const r = await context.fetch(`https://neal.fun/api/infinite-craft/pair?first=${a}&second=${b}`);
@@ -324,5 +324,41 @@ test('pause after first discovery and export filtered session activity', async (
   const data = JSON.parse(await app.blob.text());
   assert.equal(data.activity[0].kind, 'first');
   assert.equal(app.downloaded, 'infinite-craft-activity.json');
+  app.context.infinityExplorer.close();
+});
+
+
+test('server 500 retries the same pair twice with backoff then pauses without marking it', async () => {
+  const app = setup({ fail: true, failCode: 500 });
+  await new Promise(setImmediate);
+  assert.equal(app.wait, 10000);
+  assert.match(app.fields.status.textContent, /Retrying/);
+  app.timer();
+  await new Promise(setImmediate);
+  assert.equal(app.wait, 30000);
+  app.timer();
+  await new Promise(setImmediate);
+  assert.match(app.fields.status.textContent, /Paused/);
+  assert.equal(app.requests.length, 3);
+  assert.deepEqual(app.requests[1], app.requests[0]);
+  assert.deepEqual(app.requests[2], app.requests[0]);
+  assert.equal(app.saved['infinity-explorer-pairs-v1-0'], undefined);
+  app.context.infinityExplorer.close();
+});
+
+test('failed recipe and encyclopedia lookups still permit targeted exploration', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    if (new URL(value).hostname === 'neal.fun') return original(value);
+    throw new Error('unavailable');
+  };
+  app.fields.target.value = 'Never Seen Before';
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.match(app.fields.research.textContent, /Recipe service unavailable.*Exploring toward Never Seen Before/);
+  assert.equal(app.requests.length, 2);
   app.context.infinityExplorer.close();
 });
