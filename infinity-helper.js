@@ -36,7 +36,8 @@
   const pairKey = (a, b) => JSON.stringify([a, b].sort());
   let running = false, closed = false, busy = false, timer = null, count = 0, newItems = 0, firstDiscoveries = 0;
   let recent = [];
-  let dryStreak = 0;
+  let dryStreak = 0, singleStep = false;
+  let sessionLog = [];
   const sessionStarted = Date.now();
   let plan = null, focus = null;
   let researchVersion = 0, searching = false;
@@ -56,13 +57,14 @@
       <small>Zero means no limit. Time is measured since the helper opened.</small><br>
       <label>Exclude ingredients from exploration (comma-separated)<input data-field="exclude" placeholder="e.g. Water, Fire" style="box-sizing:border-box;width:100%"></label>
       <button data-action="resetLearning">Reset learning</button> <button data-action="clearLog">Clear log</button>
+      <label>After first discovery <select data-field="firstAction"><option value="continue">Keep going</option><option value="pause">Pause</option></select></label><br>
       <small>Shortcut: Alt+Shift+P pauses or resumes.</small>
     </details>
     <label>Goal <select data-field="goal"><option value="balanced">Balanced</option><option value="first">First discoveries</option><option value="new">New to my collection</option></select></label>
     <label style="display:block;margin:6px 0">Speed <select data-field="speed"><option value="2000">Balanced (2 sec)</option><option value="1000">Fast (1 sec)</option><option value="5000">Gentle (5 sec)</option></select></label>
-    <div style="display:flex;gap:6px"><button data-action="toggle">▶ Start</button><button data-action="clear" title="Forget tried pairs for this save">Forget tried pairs</button></div>
+    <div style="display:flex;gap:6px"><button data-action="toggle">▶ Start</button><button data-action="step" title="Try one pair while paused">One step</button><button data-action="clear" title="Forget tried pairs for this save">Forget tried pairs</button></div>
     <p data-field="status" role="status" style="margin:9px 0">Paused.</p>
-    <div data-field="stats" style="color:#cbd5e1"></div><details style="margin-top:6px"><summary>🏆 First discovery history</summary><button data-action="export">Download history</button><div data-field="firsts" style="max-height:120px;overflow:auto;overflow-wrap:anywhere"></div></details><details style="margin-top:6px"><summary>Your collection</summary><input data-field="collectionSearch" placeholder="Search collection" style="box-sizing:border-box;width:100%"><button data-action="exportCollection">Download collection</button><div data-field="collection" style="max-height:100px;overflow:auto;overflow-wrap:anywhere"></div></details><div data-field="log" style="margin-top:8px;max-height:150px;overflow:auto;overflow-wrap:anywhere;color:#dbeafe"></div>`;
+    <div data-field="stats" style="color:#cbd5e1"></div><details style="margin-top:6px"><summary>🏆 First discovery history</summary><button data-action="export">Download history</button><div data-field="firsts" style="max-height:120px;overflow:auto;overflow-wrap:anywhere"></div></details><details style="margin-top:6px"><summary>Your collection</summary><input data-field="collectionSearch" placeholder="Search collection" style="box-sizing:border-box;width:100%"><button data-action="exportCollection">Download collection</button><div data-field="collection" style="max-height:100px;overflow:auto;overflow-wrap:anywhere"></div></details><div style="margin-top:8px"><label>Activity <select data-field="logFilter"><option value="all">All</option><option value="first">First discoveries</option><option value="new">New items</option><option value="nothing">Nothing</option></select></label> <button data-action="exportLog">Download activity</button></div><div data-field="log" style="margin-top:8px;max-height:150px;overflow:auto;overflow-wrap:anywhere;color:#dbeafe"></div>`;
   document.body.appendChild(panel);
   const field = name => panel.querySelector(`[data-field="${name}"]`);
   const button = action => panel.querySelector(`[data-action="${action}"]`);
@@ -75,11 +77,20 @@
     field('collection').textContent = shown.length ? shown.map(i => `${i.emoji || ''} ${i.text}`).join(' · ') : 'No matching items.';
     field('firsts').textContent = firstHistory.length ? firstHistory.slice().reverse().map(row => `${row.a} + ${row.b} → ${row.result}`).join(' · ') : 'No confirmed first discoveries recorded by this helper yet.';
   };
-  function log(text) {
-    const line = document.createElement('div');
-    line.textContent = text;
-    field('log').prepend(line);
-    while (field('log').children.length > 8) field('log').lastChild.remove();
+  function renderLog() {
+    const filter = field('logFilter').value || 'all';
+    const entries = sessionLog.filter(entry => filter === 'all' || entry.kind === filter).slice(-50);
+    field('log').replaceChildren();
+    for (const entry of entries) {
+      const line = document.createElement('div');
+      line.textContent = entry.text;
+      field('log').prepend(line);
+    }
+  }
+  function log(text, kind = 'info') {
+    sessionLog.push({ time: new Date().toISOString(), kind, text });
+    if (sessionLog.length > 300) sessionLog.shift();
+    renderLog();
   }
   function pause(message = 'Paused.') {
     running = false;
@@ -312,16 +323,18 @@
       }
       dryStreak = isNew ? 0 : dryStreak + 1;
       if (isNew) { newItems++; recent = [name, ...recent.filter(x => x !== name)].slice(0, 30); }
-      log(`${a.text} + ${b.text} → ${name ? (result.emoji || '') + ' ' + name : 'Nothing / no result'}${isNew ? ' ✨ new item' : ''}${isFirst ? ' 🏆 first discovery' : ''}`);
+      log(`${a.text} + ${b.text} → ${name ? (result.emoji || '') + ' ' + name : 'Nothing / no result'}${isNew ? ' ✨ new item' : ''}${isFirst ? ' 🏆 first discovery' : ''}`, isFirst ? 'first' : isNew ? 'new' : !name ? 'nothing' : 'other');
       persist(); stats();
       if (expected && (!name || name.toLowerCase() !== expected.toLowerCase())) pause(`Recipe expected ${expected}, but got ${name || 'Nothing'}. Stopped; recipe may be outdated.`);
       else if (target && name && name.toLowerCase() === target.toLowerCase()) { plan = null; focus = null; pause(`Found ${name}!`); }
+      else if (isFirst && field('firstAction').value === 'pause') pause('Paused after a confirmed first discovery.');
+      else if (singleStep) pause('One step complete.');
       else if (running && !checkStop()) status(`Running${!target && dryStreak >= 12 ? ' — trying less-used ingredients after a dry spell' : ''}. Waiting ${delay() / 1000} seconds.`);
     } catch (error) {
       if (!closed) { console.error('Infinity Explorer:', error); pause(`Craft failed: ${error.message || 'unknown error'}. Paused; try again later.`); }
     } finally {
       activePair = null; responseForPair = null;
-      busy = false;
+      busy = false; singleStep = false;
       if (running && !closed) timer = setTimeout(tick, delay());
     }
   }
@@ -405,8 +418,13 @@
   button('toggle').onclick = () => {
     if (searching) { status('Wait for the recipe lookup to finish.'); return; }
     if (running) { pause(); return; }
-    running = true; button('toggle').textContent = '⏸ Pause';
+    singleStep = false; running = true; button('toggle').textContent = '⏸ Pause';
     if (!busy) tick(); else status('Finishing the current combination…');
+  };
+  button('step').onclick = () => {
+    if (running || busy || searching) { status('Pause and wait for the current task before using One step.'); return; }
+    singleStep = true; running = true; button('toggle').textContent = '⏸ Pause';
+    tick();
   };
   function downloadJSON(name, data) {
     const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
@@ -414,6 +432,10 @@
     link.href = url; link.download = name; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  button('exportLog').onclick = () => {
+    if (!sessionLog.length) { status('No activity to download yet.'); return; }
+    downloadJSON('infinite-craft-activity.json', { save, activity: sessionLog });
+  };
   button('exportCollection').onclick = () => {
     downloadJSON('infinite-craft-collection.json', {
       save, exportedAt: new Date().toISOString(),
@@ -429,7 +451,7 @@
     learning.clear(); persist();
     status('Ingredient learning reset.');
   };
-  button('clearLog').onclick = () => { field('log').textContent = ''; };
+  button('clearLog').onclick = () => { sessionLog = []; renderLog(); };
   function onKey(event) {
     if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'p' && !event.repeat) {
       event.preventDefault();
@@ -444,7 +466,7 @@
   function close() { closed = true; pause(); document.removeEventListener('keydown', onKey); if (window.fetch === wrappedFetch) window.fetch = originalFetch; panel.remove(); if (window.infinityExplorer === api) delete window.infinityExplorer; }
   button('close').onclick = close;
   // Save only helper controls, not the target or collection, separately per save.
-  const settingsFields = ['speed', 'goal', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude'];
+  const settingsFields = ['speed', 'goal', 'firstAction', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude'];
   try {
     const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}');
     for (const name of settingsFields) {
@@ -452,6 +474,7 @@
       if (typeof value !== 'string' || value.length > 500) continue;
       if (name === 'speed' && !['1000', '2000', '5000'].includes(value)) continue;
       if (name === 'goal' && !['balanced', 'first', 'new'].includes(value)) continue;
+      if (name === 'firstAction' && !['continue', 'pause'].includes(value)) continue;
       if (name.startsWith('max') && value !== '' && (!Number.isFinite(Number(value)) || Number(value) < 0)) continue;
       field(name).value = value;
     }
@@ -463,6 +486,7 @@
   }
   for (const name of settingsFields) field(name).addEventListener('change', saveSettings);
   field('collectionSearch').addEventListener('input', stats);
+  field('logFilter').addEventListener('change', renderLog);
   const api = { close, pause, start: () => { if (!running) button('toggle').click(); } };
   window.infinityExplorer = api;
   stats();

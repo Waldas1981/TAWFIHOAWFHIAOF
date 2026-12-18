@@ -6,10 +6,10 @@ const fs = require('node:fs');
 const script = fs.readFileSync('infinity-helper.js', 'utf8');
 
 function setup({ fail = false, first = false } = {}) {
-  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude', 'goal', 'collectionSearch'].map(k => [k, {
-    textContent: '', value: '', children: [], listeners: {}, prepend(line) { this.children.unshift(line); }, addEventListener(type, fn) { this.listeners[type] = fn; },
+  const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed', 'firsts', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude', 'goal', 'collectionSearch', 'firstAction', 'logFilter'].map(k => [k, {
+    textContent: '', value: '', children: [], listeners: {}, replaceChildren() { this.children = []; }, prepend(line) { this.children.unshift(line); }, addEventListener(type, fn) { this.listeners[type] = fn; },
   }]));
-  const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'discoveries', 'export', 'resetLearning', 'clearLog', 'exportCollection'].map(k => [k, {
+  const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'discoveries', 'export', 'resetLearning', 'clearLog', 'exportCollection', 'step', 'exportLog'].map(k => [k, {
     textContent: '', click() { this.onclick(); },
   }]));
   const panel = { style: {}, querySelector(s) { const key = s.match(/"(.*?)"/)[1]; return s.includes('data-field') ? fields[key] : buttons[key]; }, remove() {} };
@@ -296,5 +296,33 @@ test('goal and stop controls are saved separately per game save', async () => {
   const saved = JSON.parse(app.saved['infinity-explorer-settings-v1-0']);
   assert.equal(saved.goal, 'first');
   assert.equal(saved.maxAttempts, '20');
+  app.context.infinityExplorer.close();
+});
+
+
+test('one step crafts exactly one pair and pauses', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.buttons.step.click();
+  await new Promise(setImmediate);
+  assert.equal(app.requests.length, 2);
+  assert.match(app.fields.status.textContent, /One step complete/);
+  assert.equal(app.timer, null);
+  app.context.infinityExplorer.close();
+});
+
+test('pause after first discovery and export filtered session activity', async () => {
+  const app = setup({ first: true });
+  app.fields.firstAction.value = 'pause';
+  await new Promise(setImmediate);
+  assert.match(app.fields.status.textContent, /Paused after a confirmed first discovery/);
+  app.fields.logFilter.value = 'first';
+  app.fields.logFilter.listeners.change();
+  assert.equal(app.fields.log.children.length, 1);
+  app.buttons.exportLog.click();
+  const data = JSON.parse(await app.blob.text());
+  assert.equal(data.activity[0].kind, 'first');
+  assert.equal(app.downloaded, 'infinite-craft-activity.json');
   app.context.infinityExplorer.close();
 });
