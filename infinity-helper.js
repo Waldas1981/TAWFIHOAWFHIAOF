@@ -589,24 +589,27 @@
         const terms = [...new Set(candidates.filter(name => typeof name === 'string' && name.length <= 60 &&
           !name.includes('(') && name.toLowerCase() !== target.toLowerCase()))].slice(0, 12);
         focus = { target, terms };
+        // Prefer a close item already in the player's collection. This also
+        // works when the external research services cannot be reached.
+        const excluded = new Set(field('exclude').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean));
+        const localMatches = getItems().filter(item => !excluded.has(item.text.toLowerCase()) && similarName(item.text, target));
+        localMatches.sort((a, b) => relevance(b.text, target) - relevance(a.text, target));
+        const localSimilar = localMatches[0] || null;
         // Keep community requests bounded even in thorough mode.
         const configuredDepth = Number(field('researchDepth').value);
         const depth = [1, 3, 5].includes(configuredDepth) ? configuredDepth : 3;
-        for (const name of (recipeUnavailable ? [] : [...new Set(terms.filter(name => !have.has(name.toLowerCase())))].slice(0, depth))) {
+        for (const name of (recipeUnavailable || localSimilar ? [] : [...new Set(terms.filter(name => !have.has(name.toLowerCase())))].slice(0, depth))) {
           let relatedSteps;
           try { relatedSteps = await recipeFor(name); } catch (_) { recipeUnavailable = true; break; }
           if (closed || version !== researchVersion) return;
           if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
           if (relatedSteps) { plan = { target, goal: name, steps: relatedSteps, related: true, relationship: relationshipByName.get(name.toLowerCase()) || 'linked topic' }; break; }
         }
-        const ownedSimilar = !plan && similar.find(name => have.has(name.toLowerCase()));
-        if (ownedSimilar) {
-          const ownedItem = getItems().find(item => item.text.toLowerCase() === ownedSimilar.toLowerCase());
-          if (ownedItem) { focus.anchor = ownedItem.text; focus.anchorRemaining = 5; }
-        }
+        const ownedSimilar = !plan && localSimilar;
+        if (ownedSimilar) { focus.anchor = ownedSimilar.text; focus.anchorRemaining = 5; }
         const note = recipeUnavailable ? 'Recipe service unavailable' : 'No target recipe found';
         field('research').textContent = plan ? `${note}. Making related item ${plan.goal} (${plan.relationship}), then exploring toward ${target}.` :
-          ownedSimilar ? `${note}. Combining ${ownedSimilar}, which you already have, toward ${target}.` :
+          ownedSimilar ? `${note}. Combining ${ownedSimilar.text}, a close item you already have, toward ${target}.` :
           `${note}. Exploring toward ${target}${terms.length ? ' using related words: ' + terms.join(', ') : wikiUnavailable ? ' (related-word research unavailable)' : ' (no related words found)'}.`;
 
       }

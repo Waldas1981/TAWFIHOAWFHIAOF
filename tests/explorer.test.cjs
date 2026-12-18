@@ -561,3 +561,21 @@ test('server 500 moves to a different pair after the normal wait, then pauses on
   assert.equal(app.saved['infinity-explorer-pairs-v1-0'], undefined);
   app.context.infinityExplorer.close();
 });
+
+test('uses a close item already owned even when research services are unavailable', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.context.IC.getItems().push({ id: 41, text: 'Dragon', emoji: '', recipes: [] });
+  app.fields.target.value = 'Dragon Ultra';
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    if (new URL(value).hostname === 'neal.fun') return original(value);
+    throw new Error('research unavailable');
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.match(app.fields.research.textContent, /Combining Dragon, a close item you already have/);
+  assert.equal(app.requests[1][0], 'Dragon');
+  app.context.infinityExplorer.close();
+});
