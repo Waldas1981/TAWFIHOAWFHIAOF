@@ -409,3 +409,34 @@ test('research prioritizes linked directors and cast before general article link
   assert.equal(app.requests.length, 2);
   app.context.infinityExplorer.close();
 });
+
+test('related research considers characters before extra cast and explains the connection', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.context.IC.getItems().pop();
+  app.fields.target.value = 'Example Story';
+  const original = app.context.fetch;
+  const lookups = [];
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'neal.fun') return original(value);
+    if (url.hostname === 'en.wikipedia.org') return { ok: true, json: async () => ({ query: { pages: [{ pageprops: { wikibase_item: 'Q1' }, links: [] }] } }) };
+    if (url.hostname === 'www.wikidata.org') {
+      if (url.searchParams.get('props') === 'claims') return { ok: true, json: async () => ({ entities: { Q1: { claims: {
+        P57: [{ mainsnak: { datavalue: { value: { id: 'Q2' } } } }],
+        P161: [{ mainsnak: { datavalue: { value: { id: 'Q3' } } } }, { mainsnak: { datavalue: { value: { id: 'Q4' } } } }],
+        P674: [{ mainsnak: { datavalue: { value: { id: 'Q5' } } } }],
+      } } } }) };
+      assert.equal(url.searchParams.get('ids'), 'Q2|Q3|Q5');
+      return { ok: true, json: async () => ({ entities: { Q2: { labels: { en: { value: 'Director' } } }, Q3: { labels: { en: { value: 'Actor' } } }, Q5: { labels: { en: { value: 'Steam' } } } } }) };
+    }
+    const name = url.searchParams.get('id'); lookups.push(name);
+    return { ok: true, json: async () => ({ steps: name === 'Steam' ? [{ a: { id: 'Water' }, b: { id: 'Fire' }, result: { id: 'Steam' } }] : [] }) };
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.deepEqual(lookups, ['Example Story', 'Director', 'Actor', 'Steam']);
+  assert.match(app.fields.research.textContent, /Steam \(character\)/);
+  app.context.infinityExplorer.close();
+});

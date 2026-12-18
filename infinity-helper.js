@@ -52,7 +52,7 @@
   panel.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong>🔎 Infinity Explorer</strong><button data-action="close" title="Close">✕</button></div>
     <p style="margin:8px 0">Automatically combines items from your game collection.</p>
     <label>Optional target <input data-field="target" placeholder="e.g. Dragon" style="box-sizing:border-box;width:100%;margin:4px 0 8px;padding:6px"></label>
-    <div style="display:flex;gap:6px;margin-bottom:6px"><button data-action="research">Find recipe</button><button data-action="discoveries">New discoveries</button></div><div data-field="research" aria-live="polite" style="color:#cbd5e1;font-size:12px">Find recipe sends your target to Infinite Craft Browser and Wikipedia. Related people and topics may be looked up on Wikidata and Infinite Craft Browser.</div>
+    <div style="display:flex;gap:6px;margin-bottom:6px"><button data-action="research">Find recipe</button><button data-action="discoveries">New discoveries</button></div><div data-field="research" aria-live="polite" style="color:#cbd5e1;font-size:12px">Find recipe sends your target to Infinite Craft Browser and Wikipedia. Related people, characters and topics may be looked up on Wikidata and Infinite Craft Browser.</div>
     <details style="margin:6px 0"><summary>Smart controls</summary>
       <label>Stop after attempts <input data-field="maxAttempts" type="number" min="0" value="0" style="width:60px"></label><br>
       <label>Stop after new items <input data-field="maxNew" type="number" min="0" value="0" style="width:60px"></label><br>
@@ -161,7 +161,7 @@
     const random = list => list[Math.floor(Math.random() * list.length)];
     const recentSet = new Set(recent);
     const hints = focus && focus.target.toLowerCase() === target.toLowerCase() ? focus.terms : [];
-    const similarities = new Map(items.map(item => [item.text, Math.max(relevance(item.text, target), ...hints.map(h => relevance(item.text, h) * 0.6))]));
+    const similarities = new Map(items.map(item => [item.text, Math.max(relevance(item.text, target), ...hints.map(h => (relevance(item.text, h) === 1 ? 0.6 : 0)))]));
     // Include all names with any similarity, but retain random exploration even
     // when none match: useful ingredients often don't resemble the target.
     const matches = target ? items.filter(i => similarities.get(i.text) > 0.15) : [];
@@ -423,7 +423,7 @@
         const page = data && data.query && data.query.pages && data.query.pages[0];
         const links = page && Array.isArray(page.links) ? page.links : [];
         const have = new Set(getItems().map(i => i.text.toLowerCase()));
-        let people = [];
+        let related = [];
         const entityId = page && page.pageprops && page.pageprops.wikibase_item;
         if (typeof entityId === 'string' && /^Q[1-9]\d*$/.test(entityId)) {
           try {
@@ -437,30 +437,35 @@
             if (closed || version !== researchVersion) return;
             if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed');
             const claims = info && info.entities && info.entities[entityId] && info.entities[entityId].claims || {};
-            // Director, cast member, author, creator. The data is only a hint.
-            const ids = [];
-            for (const property of ['P57', 'P161', 'P50', 'P170']) {
+            // Take at most one per relationship first, so cast members do not
+            // crowd out characters, series, genres, or settings. These are hints.
+            const properties = [['P57', 'director'], ['P161', 'cast'], ['P674', 'character'],
+              ['P50', 'author'], ['P170', 'creator'], ['P179', 'series'], ['P136', 'genre'], ['P840', 'setting']];
+            const records = [];
+            for (const [property, relationship] of properties) {
               const values = Array.isArray(claims[property]) ? claims[property] : [];
-              for (const claim of values.slice(0, 5)) {
+              for (const claim of values.slice(0, 8)) {
                 const value = claim && claim.mainsnak && claim.mainsnak.datavalue && claim.mainsnak.datavalue.value;
                 const id = value && value.id;
-                if (claim.rank !== 'deprecated' && typeof id === 'string' && /^Q[1-9]\d*$/.test(id) && !ids.includes(id)) ids.push(id);
-                if (ids.length === 5) break;
+                if (claim && claim.rank !== 'deprecated' && typeof id === 'string' && /^Q[1-9]\d*$/.test(id) && !records.some(row => row.id === id)) {
+                  records.push({ id, relationship }); break;
+                }
               }
-              if (ids.length === 5) break;
             }
-            if (ids.length) {
-              const labels = await wikidata({ ids: ids.join('|'), props: 'labels', languages: 'en' });
+            if (records.length) {
+              const labels = await wikidata({ ids: records.map(row => row.id).join('|'), props: 'labels', languages: 'en' });
               if (closed || version !== researchVersion) return;
               if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed');
-              people = ids.map(id => labels && labels.entities && labels.entities[id] && labels.entities[id].labels && labels.entities[id].labels.en && labels.entities[id].labels.en.value)
-                .filter(name => typeof name === 'string' && name.length > 0 && name.length <= 60);
+              related = records.map(row => ({ relationship: row.relationship,
+                name: labels && labels.entities && labels.entities[row.id] && labels.entities[row.id].labels && labels.entities[row.id].labels.en && labels.entities[row.id].labels.en.value }))
+                .filter(row => typeof row.name === 'string' && row.name.length > 0 && row.name.length <= 60);
             }
           } catch (_) { /* Fall back to article links when Wikidata is unavailable. */ }
         }
         if (closed || version !== researchVersion) return;
         if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
-        const candidates = [...people, ...links.map(link => link.title)];
+        const relationshipByName = new Map(related.map(row => [row.name.toLowerCase(), row.relationship]));
+        const candidates = [...related.map(row => row.name), ...links.map(link => link.title)];
         const terms = [...new Set(candidates.filter(name => typeof name === 'string' && name.length <= 60 &&
           !name.includes('(') && name.toLowerCase() !== target.toLowerCase()))].slice(0, 12);
         focus = { target, terms };
@@ -470,10 +475,10 @@
           try { relatedSteps = await recipeFor(name); } catch (_) { recipeUnavailable = true; break; }
           if (closed || version !== researchVersion) return;
           if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
-          if (relatedSteps) { plan = { target, goal: name, steps: relatedSteps, related: true }; break; }
+          if (relatedSteps) { plan = { target, goal: name, steps: relatedSteps, related: true, relationship: relationshipByName.get(name.toLowerCase()) || 'linked topic' }; break; }
         }
         const note = recipeUnavailable ? 'Recipe service unavailable' : 'No target recipe found';
-        field('research').textContent = plan ? `${note}. Making related item ${plan.goal}, then exploring toward ${target}.` :
+        field('research').textContent = plan ? `${note}. Making related item ${plan.goal} (${plan.relationship}), then exploring toward ${target}.` :
           `${note}. Exploring toward ${target}${terms.length ? ' using related words: ' + terms.join(', ') : wikiUnavailable ? ' (related-word research unavailable)' : ' (no related words found)'}.`;
 
       }
