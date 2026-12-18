@@ -27,7 +27,7 @@
     if (Array.isArray(saved)) tried = new Set(saved.filter(x => typeof x === 'string'));
   } catch (_) { /* Private browsing or unavailable storage: use memory only. */ }
   const pairKey = (a, b) => JSON.stringify([a, b].sort());
-  let running = false, closed = false, busy = false, timer = null, count = 0, discoveries = 0;
+  let running = false, closed = false, busy = false, timer = null, count = 0, newItems = 0, firstDiscoveries = 0;
   let recent = [];
   let plan = null, focus = null;
   let researchVersion = 0, searching = false;
@@ -48,7 +48,7 @@
   const status = text => { field('status').textContent = text; };
   const stats = () => {
     const items = getItems();
-    field('stats').textContent = `${items.length} items in your game · ${count} tried this session · ${discoveries} new · ${tried.size} pairs remembered`;
+    field('stats').textContent = `${items.length} items in your game · ${count} tried this session · ${newItems} new to you · ${firstDiscoveries} confirmed first discoveries · ${tried.size} pairs remembered`;
     field('collection').textContent = items.map(i => `${i.emoji || ''} ${i.text}`).join(' · ');
   };
   function log(text) {
@@ -159,7 +159,7 @@
           if (!response.ok) return { error: `Server returned HTTP ${response.status}` };
           const data = await response.clone().json();
           if (typeof data.result !== 'string' || !data.result.trim()) return { error: 'Unexpected server response' };
-          return { name: data.result, first: !!data.isNew };
+          return { name: data.result, first: data.isNew === true };
         }).catch(() => ({ error: 'Could not read the game response' }));
       }
     } catch (_) { /* An unrelated request. */ }
@@ -232,9 +232,11 @@
       tried.add(key); count++;
       const name = result && result.text;
       const isNew = name && !items.some(x => x.text === name);
-      learnPair(a.text, b.text, !!isNew, !!(response && response.first));
-      if (isNew) { discoveries++; recent = [name, ...recent.filter(x => x !== name)].slice(0, 30); }
-      log(`${a.text} + ${b.text} → ${name ? (result.emoji || '') + ' ' + name : 'Nothing / no result'}${isNew ? ' ✨ new item' : ''}${response && response.first ? ' 🏆 first discovery' : ''}`);
+      const isFirst = !!(response && response.first);
+      learnPair(a.text, b.text, !!isNew, isFirst);
+      if (isFirst) firstDiscoveries++;
+      if (isNew) { newItems++; recent = [name, ...recent.filter(x => x !== name)].slice(0, 30); }
+      log(`${a.text} + ${b.text} → ${name ? (result.emoji || '') + ' ' + name : 'Nothing / no result'}${isNew ? ' ✨ new item' : ''}${isFirst ? ' 🏆 first discovery' : ''}`);
       persist(); stats();
       if (expected && (!name || name.toLowerCase() !== expected.toLowerCase())) pause(`Recipe expected ${expected}, but got ${name || 'Nothing'}. Stopped; recipe may be outdated.`);
       else if (target && name && name.toLowerCase() === target.toLowerCase()) { plan = null; focus = null; pause(`Found ${name}!`); }

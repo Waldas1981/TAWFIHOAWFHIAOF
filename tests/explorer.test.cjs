@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const script = fs.readFileSync('infinity-helper.js', 'utf8');
 
-function setup({ fail = false } = {}) {
+function setup({ fail = false, first = false } = {}) {
   const fields = Object.fromEntries(['target', 'status', 'stats', 'collection', 'log', 'research', 'speed'].map(k => [k, {
     textContent: '', value: '', children: [], prepend(line) { this.children.unshift(line); },
   }]));
@@ -24,7 +24,7 @@ function setup({ fail = false } = {}) {
     setTimeout: (fn, ms) => { timer = fn; wait = ms; return 1; }, clearTimeout: () => { timer = null; },
   };
   context.window = context;
-  context.fetch = async () => ({ ok: !fail, status: fail ? 429 : 200, clone: () => ({ json: async () => ({ result: 'Steam', isNew: false }) }) });
+  context.fetch = async () => ({ ok: !fail, status: fail ? 429 : 200, clone: () => ({ json: async () => ({ result: 'Steam', isNew: first }) }) });
   context.IC = { getCurrentSave: () => 0, getItems: () => items, async craft(a, b) {
     requests.push([a, b]);
     const r = await context.fetch(`https://neal.fun/api/infinite-craft/pair?first=${a}&second=${b}`);
@@ -145,4 +145,20 @@ test('speed setting paces one craft at a time with a one-second minimum', async 
   assert.equal(app.wait, 2000);
   assert.equal(app.requests.length, 2);
   app.context.infinityExplorer.close();
+});
+
+
+test('distinguishes new-to-you items from game-confirmed first discoveries', async () => {
+  const ordinary = setup();
+  await new Promise(setImmediate);
+  assert.match(ordinary.fields.stats.textContent, /1 new to you · 0 confirmed first discoveries/);
+  assert.doesNotMatch(ordinary.fields.log.children[0].textContent, /first discovery/);
+  ordinary.context.infinityExplorer.close();
+  const first = setup({ first: true });
+  await new Promise(setImmediate);
+  assert.match(first.fields.stats.textContent, /1 new to you · 1 confirmed first discoveries/);
+  assert.match(first.fields.log.children[0].textContent, /first discovery/);
+  const learned = JSON.parse(first.saved['infinity-explorer-learning-v1-0']);
+  assert.ok(learned.every(row => row[3] === 1));
+  first.context.infinityExplorer.close();
 });
