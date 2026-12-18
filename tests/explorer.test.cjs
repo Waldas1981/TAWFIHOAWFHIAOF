@@ -31,7 +31,7 @@ function setup({ fail = false } = {}) {
     if (!r.ok) return null;
     const item = { id: 3, text: 'Steam', emoji: '☁️', recipes: [] }; items.push(item); return item;
   } };
-  vm.runInNewContext(script, context);
+  vm.runInNewContext(script.replace('  function learnPair(a, b, isNew) {', '  window.__testRelevance = relevance;\n  function learnPair(a, b, isNew) {'), context);
   return { context, fields, buttons, requests, saved, get timer() { return timer; } };
 }
 
@@ -73,5 +73,17 @@ test('research is opt-in, sends only the target, and displays extracted ideas', 
   assert.equal(requested.searchParams.get('titles'), 'Dragon');
   assert.match(app.fields.research.textContent, /fire/);
   assert.doesNotMatch(requested.href, /Water|Steam/);
+  app.context.infinityExplorer.close();
+});
+
+
+test('target hints match whole words rather than unrelated substrings', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  const relevance = app.context.__testRelevance;
+  assert.equal(relevance('Caterpillar', 'Cat'), 0);
+  assert.equal(relevance('Black Cat', 'Cat'), 1);
+  assert.equal(relevance('Dragon Fire', 'Fire Dragon'), 1);
+  assert.equal(relevance('Fire', 'Fire Dragon'), 0.5);
   app.context.infinityExplorer.close();
 });

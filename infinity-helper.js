@@ -70,23 +70,16 @@
     catch (_) { status('Storage unavailable: tried pairs will be forgotten on reload.'); }
   }
   function getItems() { return IC.getItems().filter(x => x && typeof x.text === 'string' && !x.hidden); }
-  function similarity(name, target) {
-    if (!target) return 0;
-    const clean = text => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-    const a = clean(name), b = clean(target);
-    if (!a || !b) return 0;
-    if (a.includes(b) || b.includes(a)) return 1;
-    // Character trigrams help with related spellings; this is not recipe knowledge.
-    const grams = text => {
-      const result = new Set();
-      for (let i = 0; i <= text.length - 3; i++) result.add(text.slice(i, i + 3));
-      return result;
-    };
-    const left = grams(a), right = grams(b);
-    if (!left.size || !right.size) return 0;
-    let overlap = 0;
-    for (const part of left) if (right.has(part)) overlap++;
-    return 2 * overlap / (left.size + right.size);
+  function words(text) {
+    return (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+  }
+  function relevance(name, phrase) {
+    // Compare whole words, never substrings: "cat" must not match "caterpillar".
+    const nameWords = words(name), queryWords = words(phrase);
+    if (!nameWords.length || !queryWords.length) return 0;
+    const nameSet = new Set(nameWords);
+    const matched = queryWords.filter(word => nameSet.has(word)).length;
+    return matched / queryWords.length;
   }
   function learnPair(a, b, isNew) {
     for (const name of new Set([a, b])) {
@@ -101,8 +94,8 @@
     const recentSet = new Set(recent);
     const terms = research.target.toLowerCase() === target.toLowerCase() ? research.terms : [];
     const similarities = new Map(items.map(item => [item.text, Math.max(
-      similarity(item.text, target),
-      ...terms.map(term => similarity(item.text, term) * 0.65)
+      relevance(item.text, target),
+      ...terms.map(term => relevance(item.text, term) * 0.5)
     )]));
     // Include all names with any similarity, but retain random exploration even
     // when none match: useful ingredients often don't resemble the target.
@@ -119,8 +112,8 @@
       const a = random(focus), b = random(items);
       if (tried.has(pairKey(a.text, b.text))) continue;
       const targetScore = Math.max(similarities.get(a.text), similarities.get(b.text));
-      const score = rate(a.text) + rate(b.text) + targetScore * 2 +
-        (recentSet.has(a.text) || recentSet.has(b.text) ? 0.2 : 0) + Math.random() * 0.7;
+      const score = rate(a.text) + rate(b.text) + targetScore * 3 +
+        (recentSet.has(a.text) || recentSet.has(b.text) ? 0.2 : 0);
       if (score > bestScore) { best = [a, b]; bestScore = score; }
     }
     if (best) return best;
@@ -234,7 +227,7 @@
       const data = await response.json();
       const page = data && data.query && data.query.pages && data.query.pages[0];
       if (!page || page.missing || typeof page.extract !== 'string' || !page.extract.trim()) throw new Error('No article found');
-      const stop = new Set(('about after also an and are as at be been being by can for from had has have in into is it its may more most not of on or other such than that the their there these this to was were which who will with would').split(' '));
+      const stop = new Set(('about after also among another around because before between both called could during each even first found from further have into its known many more most often only other over same some such than that their there these they this through used usually very was were what when where which while who will with would years').split(' '));
       const targetWords = new Set(target.toLowerCase().match(/[a-z]{3,}/g) || []);
       const counts = new Map();
       for (const word of (page.extract.slice(0, 4000).toLowerCase().match(/[a-z]{4,}/g) || [])) {
