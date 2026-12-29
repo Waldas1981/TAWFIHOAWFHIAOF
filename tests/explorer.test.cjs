@@ -803,3 +803,58 @@ test('outdated recipe result continues searching for the original target', async
   assert.ok(app.timer);
   app.context.infinityExplorer.close();
 });
+
+test('Spider-Man Brand New Day looks up and crafts multiple Marvel-related recipes', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.context.IC.getItems().pop();
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  const lookedUp = [];
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'infinibrowser.wiki') {
+      const name = url.searchParams.get('id');
+      lookedUp.push(name);
+      const steps = name === 'Spider-Man' ? [{ a: { id: 'Water' }, b: { id: 'Fire' }, result: { id: name } }] :
+        name === 'Marvel' ? [{ a: { id: 'Water' }, b: { id: 'Spider-Man' }, result: { id: name } }] : [];
+      return { ok: true, json: async () => ({ steps }) };
+    }
+    return { ok: true, json: async () => ({ query: { pages: [{}], search: [] } }) };
+  };
+  app.context.IC.craft = async (a, b) => {
+    app.requests.push([a, b]);
+    const name = a === 'Spider-Man' || b === 'Spider-Man' ? 'Marvel' : 'Spider-Man';
+    const item = { id: Math.random(), text: name, recipes: [] };
+    app.context.IC.getItems().push(item);
+    return item;
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.ok(lookedUp.includes('Spider-Man: No Way Home'));
+  assert.ok(lookedUp.includes('Avengers: Endgame'));
+  assert.match(app.fields.research.textContent, /1 more related recipes queued/);
+  assert.ok(app.context.IC.getItems().some(item => item.text === 'Spider-Man'));
+  app.timer(); await new Promise(setImmediate);
+  app.timer(); await new Promise(setImmediate);
+  assert.ok(app.context.IC.getItems().some(item => item.text === 'Marvel'));
+  assert.ok(app.fields.log.children.some(line => /related recipe for Marvel/.test(line.textContent)));
+  app.context.infinityExplorer.close();
+});
+
+test('Spider-Man target still explores when Marvel research is unavailable', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    if (new URL(value).hostname === 'neal.fun') return original(value);
+    throw new Error('offline');
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.match(app.fields.research.textContent, /Exploring toward Spider-Man: Brand New Day/);
+  assert.equal(app.requests.length, 2);
+  app.context.infinityExplorer.close();
+});

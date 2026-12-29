@@ -392,6 +392,10 @@
       pause('Target changed. Find its recipe again or choose New discoveries.'); return;
     }
     if (target && items.some(item => item.text.toLowerCase() === target.toLowerCase())) { focus = null; plan = null; pause(`Found ${target}!`); return; }
+    if (!plan && focus && focus.recipeQueue && focus.recipeQueue.length) {
+      plan = focus.recipeQueue.shift();
+      log(`Trying related recipe for ${plan.goal} toward ${target}.`);
+    }
     if (plan) {
       if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) {
         pause('Target changed. Find its recipe again or choose New discoveries.'); return;
@@ -405,6 +409,15 @@
         focus.anchorRemaining = 5;
         plan = null;
       } else if (!plan.steps.length) { log('Recipe ended without its result; continuing target exploration.'); plan = null; }
+    }
+    if (!plan && focus && focus.recipeQueue && focus.recipeQueue.length) {
+      plan = focus.recipeQueue.shift();
+      log(`Trying related recipe for ${plan.goal} toward ${target}.`);
+    }
+    if (plan) {
+      const have = new Map(items.map(item => [item.text.toLowerCase(), item]));
+      while (plan.steps.length && have.has(plan.steps[0].result.toLowerCase())) plan.steps.shift();
+      if (!plan.steps.length) { plan = null; }
     }
     if (plan) {
       const have = new Map(items.map(item => [item.text.toLowerCase(), item]));
@@ -465,13 +478,14 @@
       }
       log(`${a.text} + ${b.text} → ${name ? (result.emoji || '') + ' ' + name : 'Nothing / no result'}${isNew ? ' ✨ new item' : ''}${isFirst ? ' 🏆 first discovery' : ''}`, isFirst ? 'first' : isNew ? 'new' : !name ? 'nothing' : 'other');
       persist(); stats();
-      if (expected && (!name || name.toLowerCase() !== expected.toLowerCase())) {
+      if (target && name && name.toLowerCase() === target.toLowerCase()) { plan = null; focus = null; pause(`Found ${name}!`); }
+      else if (expected && (!name || name.toLowerCase() !== expected.toLowerCase())) {
         log(`Recipe expected ${expected}, but got ${name || 'Nothing'}. Continuing target exploration.`);
         plan = null;
-        if (singleStep) pause('One step complete; recipe differed.');
+        if (isFirst && field('firstAction').value === 'pause') pause('Paused after a confirmed first discovery.');
+        else if (singleStep) pause('One step complete; recipe differed.');
         else if (running && !checkStop()) status(`Recipe differed; continuing to search for ${target}.`);
       }
-      else if (target && name && name.toLowerCase() === target.toLowerCase()) { plan = null; focus = null; pause(`Found ${name}!`); }
       else if (isFirst && field('firstAction').value === 'pause') pause('Paused after a confirmed first discovery.');
       else if (singleStep) pause('One step complete.');
       else if (running && !checkStop()) status(`Running${!target && dryStreak >= 12 ? ' — trying less-used ingredients after a dry spell' : ''}. Waiting ${delay() / 1000} seconds.`);
@@ -521,6 +535,21 @@
       busy = false; singleStep = false;
       if (running && !closed) timer = setTimeout(tick, recoveryWait || delay());
     }
+  }
+  // A curated set of franchise hints, not a complete or verified game timeline.
+  // Applied only to this specific target; external recipe availability varies.
+  function marvelRoadmap(target) {
+    if (!/^spider[ -]?man\s*:\s*brand new day$/i.test(target.trim())) return [];
+    return [
+      'Spider-Man', 'Marvel', 'Marvel Cinematic Universe', 'Peter Parker', 'Tom Holland',
+      'Spider-Man: Homecoming', 'Spider-Man: Far From Home', 'Spider-Man: No Way Home',
+      'Avengers', 'Iron Man', 'Captain America', 'Thor', 'Hulk', 'Black Widow',
+      'Doctor Strange', 'Avengers: Infinity War', 'Avengers: Endgame', 'Captain America: Civil War',
+      'The Avengers', 'Guardians of the Galaxy', 'Black Panther', 'Ant-Man',
+      'Wong', 'Daredevil', 'Kingpin', 'Venom', 'Green Goblin',
+      'Captain Marvel', 'Shang-Chi', 'Eternals', 'Deadpool', 'Fantastic Four',
+      'Wolverine', 'X-Men', 'Spider-Verse', 'Miles Morales', 'Mary Jane Watson', 'New York City'
+    ];
   }
   // Recipe service receives only the requested item name, not the save.
   button('research').onclick = async () => {
@@ -697,10 +726,11 @@
         if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
         const relationshipByName = new Map(related.map(row => [row.name.toLowerCase(), row.relationship]));
         for (const name of similar) if (!relationshipByName.has(name.toLowerCase())) relationshipByName.set(name.toLowerCase(), 'similar name');
-        const candidates = [...similar, ...related.map(row => row.name), ...links.map(link => link.title)];
+        const roadmap = marvelRoadmap(target);
+        const candidates = [...roadmap, ...similar, ...related.map(row => row.name), ...links.map(link => link.title)];
         const terms = [...new Set(candidates.filter(name => typeof name === 'string' && name.length <= 60 &&
           !name.includes('(') && name.toLowerCase() !== target.toLowerCase()))].slice(0, 12);
-        focus = { target, terms };
+        focus = { target, terms, recipeQueue: [] };
         // Prefer a close item already in the player's collection. This also
         // works when the external research services cannot be reached.
         const excluded = new Set(field('exclude').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean));
@@ -714,17 +744,23 @@
         // Keep community requests bounded even in thorough mode.
         const configuredDepth = Number(field('researchDepth').value);
         const depth = [1, 3, 5].includes(configuredDepth) ? configuredDepth : 3;
-        for (const name of (recipeUnavailable || localSimilar ? [] : [...new Set(terms.filter(name => !have.has(name.toLowerCase())))].slice(0, depth))) {
+        const recipeCandidates = roadmap.length ? roadmap : terms;
+        const lookupLimit = roadmap.length ? 20 : depth;
+        for (const name of (recipeUnavailable || (!roadmap.length && localSimilar) ? [] : [...new Set(recipeCandidates.filter(name => !have.has(name.toLowerCase())))].slice(0, lookupLimit))) {
           let relatedSteps;
           try { relatedSteps = await recipeFor(name); } catch (_) { recipeUnavailable = true; break; }
           if (closed || version !== researchVersion) return;
           if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
-          if (relatedSteps) { plan = { target, goal: name, steps: relatedSteps, related: true, relationship: relationshipByName.get(name.toLowerCase()) || 'linked topic' }; break; }
+          if (relatedSteps) {
+            const candidatePlan = { target, goal: name, steps: relatedSteps, related: true, relationship: relationshipByName.get(name.toLowerCase()) || (roadmap.length ? 'Marvel franchise hint' : 'linked topic') };
+            if (!plan) plan = candidatePlan; else focus.recipeQueue.push(candidatePlan);
+            if (!roadmap.length) break;
+          }
         }
         const ownedSimilar = !plan && localSimilar;
         if (ownedSimilar) { focus.anchor = ownedSimilar.text; focus.anchorRemaining = 5; }
         const note = recipeUnavailable ? 'Recipe service unavailable' : 'No target recipe found';
-        field('research').textContent = plan ? `${note}. Making related item ${plan.goal} (${plan.relationship}), then exploring toward ${target}.` :
+        field('research').textContent = plan ? `${note}. Making related item ${plan.goal} (${plan.relationship})${focus.recipeQueue.length ? `; ${focus.recipeQueue.length} more related recipes queued` : ''}, then exploring toward ${target}.` :
           ownedSimilar ? `${note}. Combining ${ownedSimilar.text}, a close item you already have, toward ${target}.` :
           `${note}. Exploring toward ${target}${terms.length ? ' using related words: ' + terms.join(', ') : wikiUnavailable ? ' (related-word research unavailable)' : ' (no related words found)'}.`;
 
