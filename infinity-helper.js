@@ -317,6 +317,29 @@
       }
     }
   }
+  // A longer owned name containing the exact target can be a useful anchor.
+  // Combining is only a guess: the game does not provide a text-removal API.
+  function chooseLongerSpiderPair(items, target) {
+    if (!focus || !marvelRoadmap(target).length) return null;
+    const attempts = focus.longerTrials || (focus.longerTrials = new Map());
+    const anchors = items.filter(item => Number.isFinite(embeddedExcess(item.text, target)) && (attempts.get(item.text) || 0) < 5)
+      .sort((a, b) => embeddedExcess(a.text, target) - embeddedExcess(b.text, target) ||
+        Number(b.text.toLowerCase() === 'hi spider-man: brand new day') - Number(a.text.toLowerCase() === 'hi spider-man: brand new day') || a.text.localeCompare(b.text));
+    const preferences = ['remove', 'delete', 'erase', 'subtract', 'undo', 'clean', 'goodbye', 'bye', 'hi', 'hello', 'water', 'fire', 'earth', 'wind'];
+    for (const anchor of anchors) {
+      const options = items.filter(item => item.text !== anchor.text && !unavailablePair(anchor.text, item.text));
+      options.sort((a, b) => {
+        const rank = item => { const n = preferences.indexOf(item.text.toLowerCase()); return n < 0 ? preferences.length : n; };
+        return rank(a) - rank(b) || a.text.localeCompare(b.text);
+      });
+      if (options.length) {
+        attempts.set(anchor.text, (attempts.get(anchor.text) || 0) + 1);
+        choiceReason = 'Trying a longer name containing the target';
+        return [anchor, options[0]];
+      }
+    }
+    return null;
+  }
   // Interleave a bounded, fair sweep of target-related pairs with the full
   // collection sweep. Whole-word matching avoids unrelated substring matches.
   function chooseMarvelPair(items, target) {
@@ -503,14 +526,15 @@
       const excluded = new Set(field('exclude').value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
       const pool = items.filter(item => !excluded.has(item.text.toLowerCase()));
       if (!pool.length) { pause('No ingredients available after exclusions.'); return; }
-      if (target && field('targetMode').value !== 'smart') {
-        // One clue pair per three exploration attempts leaves two full-sweep
-        // turns, even if related discoveries keep growing the collection.
-        const guideTurn = focus ? (focus.guideTurn || 0) : 0;
-        if (focus) focus.guideTurn = guideTurn + 1;
+      // Interleave target clues with broad exploration so a longer item does
+      // not monopolize the search. Smart mode keeps its existing heuristic.
+      const guideTurn = focus ? (focus.guideTurn || 0) : 0;
+      if (focus) focus.guideTurn = guideTurn + 1;
+      if (target && guideTurn % 3 === 0) pair = chooseLongerSpiderPair(pool, target);
+      if (!pair && target && field('targetMode').value !== 'smart') {
         pair = guideTurn % 3 === 0 ? chooseMarvelPair(pool, target) : null;
         if (!pair) pair = chooseSystematically(pool, target);
-      } else pair = choose(pool, target);
+      } else if (!pair) pair = choose(pool, target);
       if (!pair) {
         if (research && !research.disabled && research.index < research.names.length && Date.now() >= research.retryAt) {
           research.force = true;
@@ -632,6 +656,7 @@
   function marvelRoadmap(target) {
     if (!/^spider[ -]?man\s*:\s*brand new day$/i.test(target.trim())) return [];
     return [...new Set([
+      'hi Spider-Man: Brand New Day', 'Hi Spider-Man: Brand New Day',
       'Spider-Man', 'Brand New Day', 'New Day', 'Spider-Man 4', 'Spider-Man Brand New Day',
       'Marvel', 'Marvel Cinematic Universe', 'Peter Parker', 'Tom Holland',
       'Spider-Man: Homecoming', 'Spider-Man: Far From Home', 'Spider-Man: No Way Home',
@@ -742,6 +767,17 @@
       try { steps = await recipeFor(target); } catch (error) { recipeUnavailable = true; recipeErrorStatus = error.status; }
       if (closed || version !== researchVersion) return;
       if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
+      // Check the reported longer-name lead before optional encyclopedia calls,
+      // so an unavailable or slow wiki cannot consume its research budget.
+      const leadName = 'hi Spider-Man: Brand New Day';
+      let leadSteps = null, leadChecked = false;
+      if (!steps && !recipeUnavailable && marvelRoadmap(target).length &&
+          !getItems().some(item => item.text.toLowerCase() === leadName.toLowerCase())) {
+        try { leadSteps = await recipeFor(leadName); leadChecked = true; }
+        catch (error) { recipeUnavailable = true; recipeErrorStatus = error.status; }
+        if (closed || version !== researchVersion) return;
+        if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
+      }
       if (steps) {
         plan = { target, goal: target, steps, related: false };
         const roadmap = marvelRoadmap(target);
@@ -877,6 +913,7 @@
         const terms = [...new Set(candidates.filter(name => typeof name === 'string' && name.length <= 60 &&
           !name.includes('(') && name.toLowerCase() !== target.toLowerCase()))].slice(0, roadmap.length ? 20 : 12);
         focus = { target, terms, recipeQueue: [] };
+        if (leadSteps) plan = { target, goal: leadName, steps: leadSteps, related: true, relationship: 'reported longer-name lead' };
         // Prefer a close item already in the player's collection. This also
         // works when the external research services cannot be reached.
         const excluded = new Set(field('exclude').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean));
@@ -892,8 +929,8 @@
         const depth = [1, 3, 5].includes(configuredDepth) ? configuredDepth : 3;
         const recipeCandidates = roadmap.length ? roadmap : terms;
         const lookupLimit = roadmap.length ? 20 : depth;
-        const checkedRoadmap = new Set();
-        for (const name of (recipeUnavailable || (!roadmap.length && localSimilar) ? [] : [...new Set(recipeCandidates.filter(name => !have.has(name.toLowerCase())))].slice(0, lookupLimit))) {
+        const checkedRoadmap = new Set(leadChecked ? [leadName.toLowerCase()] : []);
+        for (const name of (recipeUnavailable || (!roadmap.length && localSimilar) ? [] : [...new Set(recipeCandidates.filter(name => !have.has(name.toLowerCase()) && !checkedRoadmap.has(name.toLowerCase())))].slice(0, lookupLimit - checkedRoadmap.size))) {
           let relatedSteps;
           try { relatedSteps = await recipeFor(name); } catch (error) { recipeUnavailable = true; recipeErrorStatus = error.status; break; }
           if (closed || version !== researchVersion) return;

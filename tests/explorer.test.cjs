@@ -1184,3 +1184,97 @@ test('pausing while related research is in flight discards the result until rest
   assert.doesNotMatch(app.fields.log.children.map(line => line.textContent).join('\n'), /Found a related recipe for/);
   app.context.infinityExplorer.close();
 });
+
+test('Spider-Man research checks the reported longer item and tries it toward the exact target', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.targetMode.value = 'all';
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  const items = app.context.IC.getItems();
+  const lookups = [];
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'neal.fun') return original(value);
+    if (url.hostname !== 'infinibrowser.wiki') return { ok: true, json: async () => ({ query: { pages: [{}], search: [] } }) };
+    const name = url.searchParams.get('id');
+    lookups.push(name);
+    const steps = name === 'hi Spider-Man: Brand New Day' ? [{ a: { id: 'Water' }, b: { id: 'Fire' }, result: { id: name } }] : [];
+    return { ok: true, json: async () => ({ steps }) };
+  };
+  app.context.IC.craft = async (a, b) => {
+    app.requests.push([a, b]);
+    const name = a === 'hi Spider-Man: Brand New Day' || b === 'hi Spider-Man: Brand New Day' ? 'Spider-Man: Brand New Day' : 'hi Spider-Man: Brand New Day';
+    const item = { id: items.length + 10, text: name, recipes: [] };
+    items.push(item);
+    return item;
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.equal(lookups[1], 'hi Spider-Man: Brand New Day');
+  assert.ok(items.some(item => item.text === 'hi Spider-Man: Brand New Day'));
+  assert.doesNotMatch(app.fields.status.textContent, /Found Spider-Man: Brand New Day!/);
+  assert.ok(app.timer); app.timer(); await new Promise(setImmediate);
+  assert.ok(app.requests.at(-1).includes('hi Spider-Man: Brand New Day'));
+  assert.match(app.fields.status.textContent, /Found Spider-Man: Brand New Day!/);
+  app.context.infinityExplorer.close();
+});
+
+test('owned longer Spider-Man name is tried even offline while full sweep continues', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.targetMode.value = 'all';
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  const items = app.context.IC.getItems();
+  items.push({ id: 10, text: 'hi Spider-Man: Brand New Day', recipes: [] });
+  items.push({ id: 11, text: 'Hi', recipes: [] });
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    if (new URL(value).hostname === 'neal.fun') return original(value);
+    throw new Error('offline');
+  };
+  app.context.IC.craft = async (a, b) => { app.requests.push([a, b]); return items[0]; };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.deepEqual(app.requests[1], ['hi Spider-Man: Brand New Day', 'Hi']);
+  for (let i = 0; i < 3; i++) { assert.ok(app.timer); app.timer(); await new Promise(setImmediate); }
+  assert.ok(app.requests.slice(2, 4).some(pair => !pair.includes('hi Spider-Man: Brand New Day')), 'the full sweep still gets turns');
+  assert.equal(new Set(app.requests.map(pair => JSON.stringify([...pair].sort()))).size, app.requests.length);
+  app.context.infinityExplorer.close();
+});
+
+test('the reported longer-name recipe is checked before a slow encyclopedia', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.targetMode.value = 'all';
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  const items = app.context.IC.getItems();
+  const lookups = [];
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'infinibrowser.wiki') {
+      const name = url.searchParams.get('id');
+      lookups.push(name);
+      return { ok: true, json: async () => ({ steps: name === 'hi Spider-Man: Brand New Day' ? [{ a: { id: 'Water' }, b: { id: 'Fire' }, result: { id: name } }] : [] }) };
+    }
+    return new Promise(() => {});
+  };
+  app.context.IC.craft = async (a, b) => {
+    app.requests.push([a, b]);
+    const item = { id: 20, text: 'hi Spider-Man: Brand New Day', recipes: [] };
+    items.push(item); return item;
+  };
+  const pending = app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.deepEqual(lookups, ['Spider-Man: Brand New Day', 'hi Spider-Man: Brand New Day']);
+  app.advance(12000);
+  assert.ok(app.timer); app.timer();
+  await pending;
+  await new Promise(setImmediate);
+  assert.ok(items.some(item => item.text === 'hi Spider-Man: Brand New Day'));
+  assert.equal(app.fields.target.value, 'Spider-Man: Brand New Day');
+  app.context.infinityExplorer.close();
+});
