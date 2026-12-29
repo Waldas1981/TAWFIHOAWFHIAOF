@@ -315,6 +315,42 @@
       }
     }
   }
+  // Interleave a bounded, fair sweep of target-related pairs with the full
+  // collection sweep. Whole-word matching avoids unrelated substring matches.
+  function chooseMarvelPair(items, target) {
+    if (!focus || !marvelRoadmap(target).length) return null;
+    const hints = [...marvelRoadmap(target), 'Brand New Day', 'New Day'];
+    const scored = items.map(item => {
+      const itemWords = new Set(words(item.text));
+      const spider = (itemWords.has('spider') && itemWords.has('man')) || itemWords.has('spiderman');
+      const titleWords = ['brand', 'new', 'day'].filter(w => itemWords.has(w)).length;
+      const title = titleWords >= 2 || (titleWords === 1 && itemWords.size === 1) ? titleWords : 0;
+      const match = hints.some(hint => {
+        const parts = words(hint);
+        return parts.length > 0 && parts.every(part => itemWords.has(part));
+      });
+      return { item, score: (spider ? 4 : 0) + title * 2 + (match ? 1 : 0) };
+    }).filter(row => row.score > 0).sort((a, b) => b.score - a.score || a.item.text.localeCompare(b.item.text)).slice(0, 48);
+    const names = scored.map(row => row.item.text);
+    if (names.length < 2) return null;
+    const signature = JSON.stringify([...names].sort());
+    const byName = new Map(scored.map(row => [row.item.text, row.item]));
+    let sweep = focus.marvelSweep;
+    if (!sweep) sweep = focus.marvelSweep = { signature, pairs: pairRounds(names) };
+    while (true) {
+      const next = sweep.pairs.next();
+      if (next.done) {
+        if (signature === sweep.signature) return null;
+        sweep = focus.marvelSweep = { signature, pairs: pairRounds(names) };
+        continue;
+      }
+      const [a, b] = next.value;
+      if (a !== b && byName.has(a) && byName.has(b) && !unavailablePair(a, b)) {
+        choiceReason = 'Trying Spider-Man and Marvel clues';
+        return [byName.get(a), byName.get(b)];
+      }
+    }
+  }
   // Read existing recipes from the active game save, including items crafted by hand.
   function syncRecipes(items) {
     const names = new Map(items.map(i => [i.id, i.text]));
@@ -392,47 +428,47 @@
       pause('Target changed. Find its recipe again or choose New discoveries.'); return;
     }
     if (target && items.some(item => item.text.toLowerCase() === target.toLowerCase())) { focus = null; plan = null; pause(`Found ${target}!`); return; }
-    if (!plan && focus && focus.recipeQueue && focus.recipeQueue.length) {
-      plan = focus.recipeQueue.shift();
-      log(`Trying related recipe for ${plan.goal} toward ${target}.`);
-    }
-    if (plan) {
-      if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) {
-        pause('Target changed. Find its recipe again or choose New discoveries.'); return;
+    // Advance through queued recipes without getting stuck on one whose
+    // ingredients are missing or whose result was already crafted.
+    while (true) {
+      if (!plan && focus && focus.recipeQueue && focus.recipeQueue.length) {
+        plan = focus.recipeQueue.shift();
+        log(`Trying related recipe for ${plan.goal} toward ${target}.`);
       }
+      if (!plan) break;
       const have = new Map(items.map(item => [item.text.toLowerCase(), item]));
-      if (have.has(target.toLowerCase())) { plan = null; pause(`Found ${target}!`); return; }
       while (plan.steps.length && have.has(plan.steps[0].result.toLowerCase())) plan.steps.shift();
-      if (!plan.steps.length && plan.related && have.has(plan.goal.toLowerCase())) {
-        log(`Related item ${plan.goal} is ready; combining it with other items toward ${target}.`);
-        focus.anchor = have.get(plan.goal.toLowerCase()).text;
-        focus.anchorRemaining = 5;
+      if (!plan.steps.length) {
+        if (plan.related && have.has(plan.goal.toLowerCase())) {
+          log(`Related item ${plan.goal} is ready; combining it with other items toward ${target}.`);
+          focus.anchor = have.get(plan.goal.toLowerCase()).text;
+          focus.anchorRemaining = 5;
+        } else log('Recipe ended without its result; continuing target exploration.');
         plan = null;
-      } else if (!plan.steps.length) { log('Recipe ended without its result; continuing target exploration.'); plan = null; }
-    }
-    if (!plan && focus && focus.recipeQueue && focus.recipeQueue.length) {
-      plan = focus.recipeQueue.shift();
-      log(`Trying related recipe for ${plan.goal} toward ${target}.`);
-    }
-    if (plan) {
-      const have = new Map(items.map(item => [item.text.toLowerCase(), item]));
-      while (plan.steps.length && have.has(plan.steps[0].result.toLowerCase())) plan.steps.shift();
-      if (!plan.steps.length) { plan = null; }
-    }
-    if (plan) {
-      const have = new Map(items.map(item => [item.text.toLowerCase(), item]));
+        continue;
+      }
       const step = plan.steps[0];
       const a = have.get(step.a.toLowerCase()), b = have.get(step.b.toLowerCase());
       if (!a || !b) {
         log(`Recipe needs ${!a ? step.a : step.b}, which is missing; continuing target exploration.`);
         plan = null;
-      } else { pair = [a, b]; expected = step.result; }
+        continue;
+      }
+      pair = [a, b]; expected = step.result;
+      break;
     }
     if (!plan) {
       const excluded = new Set(field('exclude').value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
       const pool = items.filter(item => !excluded.has(item.text.toLowerCase()));
       if (!pool.length) { pause('No ingredients available after exclusions.'); return; }
-      pair = target && field('targetMode').value !== 'smart' ? chooseSystematically(pool, target) : choose(pool, target);
+      if (target && field('targetMode').value !== 'smart') {
+        // One clue pair per three exploration attempts leaves two full-sweep
+        // turns, even if related discoveries keep growing the collection.
+        const guideTurn = focus ? (focus.guideTurn || 0) : 0;
+        if (focus) focus.guideTurn = guideTurn + 1;
+        pair = guideTurn % 3 === 0 ? chooseMarvelPair(pool, target) : null;
+        if (!pair) pair = chooseSystematically(pool, target);
+      } else pair = choose(pool, target);
       if (!pair) { pause(temporarilyBlocked.size ? 'No allowed pairs available right now; failed pairs will be available later.' : 'All allowed pairs in this collection have been tried.'); return; }
     }
     const [a, b] = pair;
@@ -541,10 +577,11 @@
   function marvelRoadmap(target) {
     if (!/^spider[ -]?man\s*:\s*brand new day$/i.test(target.trim())) return [];
     return [
-      'Spider-Man', 'Marvel', 'Marvel Cinematic Universe', 'Peter Parker', 'Tom Holland',
+      'Spider-Man', 'Brand New Day', 'New Day', 'Spider-Man 4', 'Spider-Man Brand New Day',
+      'Marvel', 'Marvel Cinematic Universe', 'Peter Parker', 'Tom Holland',
       'Spider-Man: Homecoming', 'Spider-Man: Far From Home', 'Spider-Man: No Way Home',
-      'Avengers', 'Iron Man', 'Captain America', 'Thor', 'Hulk', 'Black Widow',
-      'Doctor Strange', 'Avengers: Infinity War', 'Avengers: Endgame', 'Captain America: Civil War',
+      'Avengers', 'Avengers: Endgame', 'Avengers: Infinity War', 'Iron Man', 'Captain America', 'Thor', 'Hulk', 'Black Widow',
+      'Doctor Strange', 'Captain America: Civil War',
       'The Avengers', 'Guardians of the Galaxy', 'Black Panther', 'Ant-Man',
       'Wong', 'Daredevil', 'Kingpin', 'Venom', 'Green Goblin',
       'Captain Marvel', 'Shang-Chi', 'Eternals', 'Deadpool', 'Fantastic Four',
@@ -727,9 +764,9 @@
         const relationshipByName = new Map(related.map(row => [row.name.toLowerCase(), row.relationship]));
         for (const name of similar) if (!relationshipByName.has(name.toLowerCase())) relationshipByName.set(name.toLowerCase(), 'similar name');
         const roadmap = marvelRoadmap(target);
-        const candidates = [...roadmap, ...similar, ...related.map(row => row.name), ...links.map(link => link.title)];
+        const candidates = [...roadmap.slice(0, 6), ...similar, ...related.map(row => row.name), ...links.map(link => link.title), ...roadmap.slice(6)];
         const terms = [...new Set(candidates.filter(name => typeof name === 'string' && name.length <= 60 &&
-          !name.includes('(') && name.toLowerCase() !== target.toLowerCase()))].slice(0, 12);
+          !name.includes('(') && name.toLowerCase() !== target.toLowerCase()))].slice(0, roadmap.length ? 20 : 12);
         focus = { target, terms, recipeQueue: [] };
         // Prefer a close item already in the player's collection. This also
         // works when the external research services cannot be reached.

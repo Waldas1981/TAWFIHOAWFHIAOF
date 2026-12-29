@@ -858,3 +858,103 @@ test('Spider-Man target still explores when Marvel research is unavailable', asy
   assert.equal(app.requests.length, 2);
   app.context.infinityExplorer.close();
 });
+
+test('Spider-Man target interleaves thematic pairs with the complete pair sweep', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.targetMode.value = 'all';
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  const items = app.context.IC.getItems();
+  for (const name of ['Spider-Man', 'Brand New Day', 'Marvel', 'Iron Man', 'Spiderweb']) {
+    items.push({ id: items.length + 10, text: name, recipes: [] });
+  }
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    if (new URL(value).hostname === 'neal.fun') return original(value);
+    throw new Error('offline');
+  };
+  app.context.IC.craft = async (a, b) => { app.requests.push([a, b]); return items[0]; };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  const relatedNames = new Set(['Spider-Man', 'Brand New Day', 'Marvel', 'Iron Man']);
+  assert.ok(app.requests[1].every(name => relatedNames.has(name)));
+  assert.notEqual(app.requests[1][0], app.requests[1][1]);
+  app.timer(); await new Promise(setImmediate);
+  app.timer(); await new Promise(setImmediate);
+  assert.ok(app.requests.slice(2, 4).every(pair => pair[0] === pair[1]), 'full sweep continues on the next two turns');
+  assert.equal(new Set(app.requests.map(pair => JSON.stringify([...pair].sort()))).size, app.requests.length);
+  app.context.infinityExplorer.close();
+});
+
+test('Spider-Man title variants are researched without changing the exact target', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  const lookups = [];
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'neal.fun') return original(value);
+    if (url.hostname === 'infinibrowser.wiki') {
+      lookups.push(url.searchParams.get('id'));
+      return { ok: true, json: async () => ({ steps: [] }) };
+    }
+    return { ok: true, json: async () => ({ query: { pages: [{}], search: [] } }) };
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  for (const name of ['Brand New Day', 'New Day', 'Spider-Man 4', 'Spider-Man Brand New Day']) assert.ok(lookups.includes(name));
+  assert.match(app.fields.research.textContent, /Spider-Man: Brand New Day/);
+  app.context.infinityExplorer.close();
+});
+
+test('Spider-Man clue matching does not mistake an unrelated partial title for a clue', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.targetMode.value = 'all';
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  const items = app.context.IC.getItems();
+  for (const name of ['Spider-Man', 'New Zealand', 'Spiderweb']) items.push({ id: items.length + 10, text: name, recipes: [] });
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    if (new URL(value).hostname === 'neal.fun') return original(value);
+    throw new Error('offline');
+  };
+  app.context.IC.craft = async (a, b) => { app.requests.push([a, b]); return items[0]; };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.equal(app.requests[1][0], app.requests[1][1], 'no thematic pair exists, so use the complete sweep');
+  app.context.infinityExplorer.close();
+});
+
+test('missing ingredients in a Marvel recipe do not prevent later queued recipes', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'neal.fun') return original(value);
+    if (url.hostname !== 'infinibrowser.wiki') return { ok: true, json: async () => ({ query: { pages: [{}], search: [] } }) };
+    const name = url.searchParams.get('id');
+    const steps = name === 'Spider-Man' ? [{ a: { id: 'Missing Ingredient' }, b: { id: 'Water' }, result: { id: name } }] :
+      name === 'Brand New Day' ? [{ a: { id: 'Water' }, b: { id: 'Fire' }, result: { id: name } }] : [];
+    return { ok: true, json: async () => ({ steps }) };
+  };
+  const items = app.context.IC.getItems();
+  app.context.IC.craft = async (a, b) => {
+    app.requests.push([a, b]);
+    const result = { id: 20, text: 'Brand New Day', recipes: [] };
+    items.push(result); return result;
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.ok(items.some(item => item.text === 'Brand New Day'));
+  assert.ok(app.fields.log.children.some(line => /Missing Ingredient/.test(line.textContent)));
+  assert.ok(app.fields.log.children.some(line => /related recipe for Brand New Day/.test(line.textContent)));
+  app.context.infinityExplorer.close();
+});
