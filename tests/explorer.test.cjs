@@ -10,7 +10,7 @@ function setup({ fail = false, first = false, failCode = 429 } = {}) {
     textContent: '', value: '', children: [], listeners: {}, replaceChildren() { this.children = []; }, prepend(line) { this.children.unshift(line); }, addEventListener(type, fn) { this.listeners[type] = fn; },
   }]));
   fields.targetMode.value = 'smart';
-  const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'discoveries', 'export', 'resetLearning', 'clearLog', 'exportCollection', 'step', 'exportLog'].map(k => [k, {
+  const buttons = Object.fromEntries(['toggle', 'clear', 'close', 'research', 'spider', 'discoveries', 'export', 'resetLearning', 'clearLog', 'exportCollection', 'step', 'exportLog'].map(k => [k, {
     textContent: '', click() { this.onclick(); },
   }]));
   const panel = { style: {}, querySelector(s) { const key = s.match(/"(.*?)"/)[1]; return s.includes('data-field') ? fields[key] : buttons[key]; }, remove() {} };
@@ -956,5 +956,107 @@ test('missing ingredients in a Marvel recipe do not prevent later queued recipes
   assert.ok(items.some(item => item.text === 'Brand New Day'));
   assert.ok(app.fields.log.children.some(line => /Missing Ingredient/.test(line.textContent)));
   assert.ok(app.fields.log.children.some(line => /related recipe for Brand New Day/.test(line.textContent)));
+  app.context.infinityExplorer.close();
+});
+
+test('dedicated Spider-Man button sets the target and starts research and exploration', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.target.value = 'Old target';
+  app.fields.targetMode.value = 'all';
+  const lookups = [];
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'neal.fun') return original(value);
+    if (url.hostname === 'infinibrowser.wiki') lookups.push(url.searchParams.get('id'));
+    throw new Error('offline');
+  };
+  app.buttons.spider.click();
+  await new Promise(setImmediate);
+  assert.match(script, /data-action="spider"[^>]*>Spider-Man: Brand New Day/);
+  assert.equal(app.fields.target.value, 'Spider-Man: Brand New Day');
+  assert.equal(lookups[0], 'Spider-Man: Brand New Day');
+  assert.match(app.fields.research.textContent, /Exploring toward Spider-Man: Brand New Day/);
+  assert.equal(app.fields.targetMode.value, 'all');
+  assert.equal(app.requests.length, 2);
+  app.context.infinityExplorer.close();
+});
+
+test('dedicated button waits for an in-flight craft before switching targets', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  let finish;
+  const items = app.context.IC.getItems();
+  app.context.IC.craft = async (a, b) => {
+    app.requests.push([a, b]);
+    if (!finish) return new Promise(resolve => { finish = resolve; });
+    return items[0];
+  };
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    if (new URL(value).hostname === 'neal.fun') return original(value);
+    throw new Error('offline');
+  };
+  app.fields.target.value = 'Old target';
+  app.context.infinityExplorer.start();
+  assert.ok(finish);
+  app.buttons.spider.click();
+  assert.equal(app.fields.target.value, 'Old target');
+  assert.match(app.fields.research.textContent, /queued/);
+  finish(items[0]);
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(app.fields.target.value, 'Spider-Man: Brand New Day');
+  assert.match(app.fields.research.textContent, /Exploring toward Spider-Man: Brand New Day/);
+  assert.equal(app.requests.length, 3);
+  app.context.infinityExplorer.close();
+});
+
+test('a queued Spider-Man search can be cancelled while a craft finishes', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  let finish;
+  const items = app.context.IC.getItems();
+  app.context.IC.craft = async () => new Promise(resolve => { finish = resolve; });
+  app.fields.target.value = 'Old target';
+  app.context.infinityExplorer.start();
+  app.buttons.spider.click();
+  app.buttons.toggle.click();
+  assert.match(app.fields.status.textContent, /cancelled/);
+  finish(items[0]);
+  await new Promise(setImmediate);
+  assert.equal(app.fields.target.value, 'Old target');
+  assert.equal(app.timer, null);
+  app.context.infinityExplorer.close();
+});
+
+test('dedicated button replaces an unfinished lookup without the old result taking over', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  let finishOld;
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'neal.fun') return original(value);
+    if (url.hostname === 'infinibrowser.wiki' && url.searchParams.get('id') === 'Old target') {
+      return new Promise(resolve => { finishOld = resolve; });
+    }
+    throw new Error('offline');
+  };
+  app.fields.target.value = 'Old target';
+  const oldLookup = app.buttons.research.onclick();
+  assert.ok(finishOld);
+  app.buttons.spider.click();
+  await new Promise(setImmediate);
+  assert.equal(app.fields.target.value, 'Spider-Man: Brand New Day');
+  assert.match(app.fields.research.textContent, /Exploring toward Spider-Man: Brand New Day/);
+  finishOld({ ok: true, json: async () => ({ steps: [] }) });
+  await oldLookup;
+  assert.match(app.fields.research.textContent, /Exploring toward Spider-Man: Brand New Day/);
   app.context.infinityExplorer.close();
 });

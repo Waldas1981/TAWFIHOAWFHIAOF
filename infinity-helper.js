@@ -47,14 +47,16 @@
   const sessionStarted = Date.now();
   let plan = null, focus = null, choiceReason = '';
   let systematic = null;
-  let researchVersion = 0, searching = false;
+  let researchVersion = 0, searching = false, pendingSpiderSearch = false;
+  const spiderTarget = 'Spider-Man: Brand New Day';
   const panel = document.createElement('div');
   panel.id = 'infinity-explorer-panel';
   panel.style.cssText = 'position:fixed;z-index:2147483647;top:12px;left:12px;width:310px;max-width:calc(100vw - 40px);max-height:calc(100vh - 52px);overflow:auto;background:#172033;color:#fff;border:1px solid #64748b;border-radius:12px;padding:14px;font:14px/1.4 system-ui,sans-serif;box-shadow:0 8px 30px #0006';
   panel.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong>🔎 Infinity Explorer</strong><button data-action="close" title="Close">✕</button></div>
     <p style="margin:8px 0">Automatically combines items from your game collection.</p>
     <label>Optional target <input data-field="target" placeholder="e.g. Dragon" style="box-sizing:border-box;width:100%;margin:4px 0 8px;padding:6px"></label>
-    <div style="display:flex;gap:6px;margin-bottom:6px"><button data-action="research">Find recipe</button><button data-action="discoveries">New discoveries</button></div><div data-field="research" aria-live="polite" style="color:#cbd5e1;font-size:12px">Find recipe sends your target to Infinite Craft Browser and Wikipedia. Related people, characters and topics may be looked up on Wikidata and Infinite Craft Browser.</div>
+    <div style="display:flex;gap:6px;margin-bottom:6px"><button data-action="research">Find recipe</button><button data-action="discoveries">New discoveries</button></div>
+    <button data-action="spider" style="margin-bottom:6px;width:100%">Spider-Man: Brand New Day</button><div data-field="research" aria-live="polite" style="color:#cbd5e1;font-size:12px">Find recipe sends your target to Infinite Craft Browser and Wikipedia. Related people, characters and topics may be looked up on Wikidata and Infinite Craft Browser.</div>
     <details style="margin:6px 0"><summary>Smart controls</summary>
       <label>Stop after attempts <input data-field="maxAttempts" type="number" min="0" value="0" style="width:60px"></label><br>
       <label>Stop after new items <input data-field="maxNew" type="number" min="0" value="0" style="width:60px"></label><br>
@@ -569,7 +571,10 @@
     } finally {
       activePair = null; responseForPair = null;
       busy = false; singleStep = false;
-      if (running && !closed) timer = setTimeout(tick, recoveryWait || delay());
+      if (pendingSpiderSearch && !closed) {
+        pendingSpiderSearch = false;
+        startSpiderSearch();
+      } else if (running && !closed) timer = setTimeout(tick, recoveryWait || delay());
     }
   }
   // A curated set of franchise hints, not a complete or verified game timeline.
@@ -590,6 +595,7 @@
   }
   // Recipe service receives only the requested item name, not the save.
   button('research').onclick = async () => {
+    pendingSpiderSearch = false;
     const target = field('target').value.trim();
     if (!target) { field('research').textContent = 'Enter a target first.'; return; }
     if (busy) { field('research').textContent = 'Wait for the current craft to finish, then try again.'; return; }
@@ -813,7 +819,24 @@
       if (!closed && version === researchVersion) { searching = false; button('research').disabled = false; }
     }
   };
+  function startSpiderSearch() {
+    // Do not change the target until an in-flight craft has finished: tick
+    // must be able to attribute that result to its original target.
+    if (busy) {
+      pendingSpiderSearch = true;
+      pause('Finishing this combination, then starting Spider-Man: Brand New Day.');
+      field('research').textContent = 'Spider-Man search queued until the current craft finishes.';
+      return;
+    }
+    pendingSpiderSearch = false;
+    field('target').value = spiderTarget;
+    // Invoke the existing research flow, including its target/recipe fallback
+    // and request-version guard, even if a prior lookup is still pending.
+    button('research').onclick();
+  }
+  button('spider').onclick = startSpiderSearch;
   button('discoveries').onclick = () => {
+    pendingSpiderSearch = false;
     if (busy) { field('research').textContent = 'Wait for the current craft to finish, then try again.'; return; }
     researchVersion++;
     searching = false;
@@ -823,6 +846,7 @@
     if (!running) button('toggle').click();
   };
   button('toggle').onclick = () => {
+    if (pendingSpiderSearch) { pendingSpiderSearch = false; pause('Queued Spider-Man search cancelled.'); return; }
     if (searching) { status('Wait for the recipe lookup to finish.'); return; }
     if (running) { pause(); return; }
     singleStep = false; running = true; button('toggle').textContent = '⏸ Pause';
@@ -870,7 +894,7 @@
     if (!confirm('Forget the helper’s tried pairs for this save? Your game collection will not be deleted.')) return;
     tried.clear(); systematic = null; persist(); stats();
   };
-  function close() { closed = true; pause(); document.removeEventListener('keydown', onKey); if (window.fetch === wrappedFetch) window.fetch = originalFetch; panel.remove(); if (window.infinityExplorer === api) delete window.infinityExplorer; }
+  function close() { closed = true; pendingSpiderSearch = false; pause(); document.removeEventListener('keydown', onKey); if (window.fetch === wrappedFetch) window.fetch = originalFetch; panel.remove(); if (window.infinityExplorer === api) delete window.infinityExplorer; }
   button('close').onclick = close;
   // Save only helper controls, not the target or collection, separately per save.
   const settingsFields = ['speed', 'goal', 'targetMode', 'researchFocus', 'researchDepth', 'firstAction', 'serverErrorAction', 'maxAttempts', 'maxNew', 'maxFirst', 'maxMinutes', 'maxDry', 'exclude'];
