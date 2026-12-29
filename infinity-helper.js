@@ -320,16 +320,17 @@
   // Interleave a bounded, fair sweep of target-related pairs with the full
   // collection sweep. Whole-word matching avoids unrelated substring matches.
   function chooseMarvelPair(items, target) {
-    if (!focus || !marvelRoadmap(target).length) return null;
-    const hints = [...marvelRoadmap(target), 'Brand New Day', 'New Day'];
+    if (!focus) return null;
+    const roadmap = marvelRoadmap(target);
+    if (!roadmap.length) return null;
+    const hints = roadmap.map(words);
     const scored = items.map(item => {
       const itemWords = new Set(words(item.text));
       const spider = (itemWords.has('spider') && itemWords.has('man')) || itemWords.has('spiderman');
       const titleWords = ['brand', 'new', 'day'].filter(w => itemWords.has(w)).length;
       const title = titleWords >= 2 || (titleWords === 1 && itemWords.size === 1) ? titleWords : 0;
-      const match = hints.some(hint => {
-        const parts = words(hint);
-        return parts.length > 0 && parts.every(part => itemWords.has(part));
+      const match = hints.some(parts => {
+        return parts.length > 0 && !(parts.length === 1 && ['new', 'day'].includes(parts[0]) && itemWords.size > 1) && parts.every(part => itemWords.has(part));
       });
       return { item, score: (spider ? 4 : 0) + title * 2 + (match ? 1 : 0) };
     }).filter(row => row.score > 0).sort((a, b) => b.score - a.score || a.item.text.localeCompare(b.item.text)).slice(0, 48);
@@ -430,6 +431,45 @@
       pause('Target changed. Find its recipe again or choose New discoveries.'); return;
     }
     if (target && items.some(item => item.text.toLowerCase() === target.toLowerCase())) { focus = null; plan = null; pause(`Found ${target}!`); return; }
+    const research = focus && focus.marvelResearch;
+    if (!plan && research && !focus.recipeQueue.length && !research.disabled &&
+        Date.now() >= research.retryAt && (research.force || count >= research.nextAt)) {
+      const owned = new Set(items.map(item => item.text.toLowerCase()));
+      while (research.index < research.names.length && owned.has(research.names[research.index].toLowerCase())) research.index++;
+      if (research.index < research.names.length) {
+        const name = research.names[research.index], activeFocus = focus;
+        research.force = false;
+        status(`Researching related item ${name} (${research.index + 1}/${research.names.length})…`);
+        busy = true;
+        let steps, error;
+        try { steps = await lookupMarvelRecipe(name); } catch (err) { error = err; }
+        finally { busy = false; }
+        if (pendingSpiderSearch && !closed) {
+          pendingSpiderSearch = false; startSpiderSearch(); return;
+        }
+        if (closed || !running || focus !== activeFocus) return;
+        if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) {
+          pause('Target changed. Find its recipe again or choose New discoveries.'); return;
+        }
+        if (error) {
+          // Respect explicit access denial and rate limits; do not hammer the
+          // research service. Game exploration may continue independently.
+          research.disabled = [401, 403].includes(error.status);
+          research.retryAt = Date.now() + (error.status === 429 ? 300000 : 60000);
+          log(`Related recipe lookup for ${name} failed (${error.message}); ${research.disabled ? 'research stopped' : 'research cooling down'}.`);
+        } else {
+          research.index++;
+          if (steps) {
+            focus.recipeQueue.push({ target, goal: name, steps, related: true, relationship: 'Marvel franchise hint' });
+            log(`Found a related recipe for ${name}; queued it toward ${target}.`);
+          }
+          if (research.index === research.names.length) log('Finished checking the available Spider-Man related-item list.');
+        }
+        research.nextAt = count + 3;
+        if (running && !closed) timer = setTimeout(tick, 0);
+        return;
+      }
+    }
     // Advance through queued recipes without getting stuck on one whose
     // ingredients are missing or whose result was already crafted.
     while (true) {
@@ -471,7 +511,17 @@
         pair = guideTurn % 3 === 0 ? chooseMarvelPair(pool, target) : null;
         if (!pair) pair = chooseSystematically(pool, target);
       } else pair = choose(pool, target);
-      if (!pair) { pause(temporarilyBlocked.size ? 'No allowed pairs available right now; failed pairs will be available later.' : 'All allowed pairs in this collection have been tried.'); return; }
+      if (!pair) {
+        if (research && !research.disabled && research.index < research.names.length && Date.now() >= research.retryAt) {
+          research.force = true;
+          status('No untried pairs right now; continuing related recipe research.');
+          timer = setTimeout(tick, delay());
+        } else {
+          pause(temporarilyBlocked.size ? 'No allowed pairs available right now; failed pairs will be available later.' :
+            research && !research.disabled && research.index < research.names.length ? 'No untried pairs; related research is cooling down. Start again later.' : 'All allowed pairs in this collection have been tried.');
+        }
+        return;
+      }
     }
     const [a, b] = pair;
     status(`${!plan && choiceReason ? choiceReason + ': ' : 'Trying '}${a.text} + ${b.text}…`);
@@ -581,7 +631,7 @@
   // Applied only to this specific target; external recipe availability varies.
   function marvelRoadmap(target) {
     if (!/^spider[ -]?man\s*:\s*brand new day$/i.test(target.trim())) return [];
-    return [
+    return [...new Set([
       'Spider-Man', 'Brand New Day', 'New Day', 'Spider-Man 4', 'Spider-Man Brand New Day',
       'Marvel', 'Marvel Cinematic Universe', 'Peter Parker', 'Tom Holland',
       'Spider-Man: Homecoming', 'Spider-Man: Far From Home', 'Spider-Man: No Way Home',
@@ -590,8 +640,63 @@
       'The Avengers', 'Guardians of the Galaxy', 'Black Panther', 'Ant-Man',
       'Wong', 'Daredevil', 'Kingpin', 'Venom', 'Green Goblin',
       'Captain Marvel', 'Shang-Chi', 'Eternals', 'Deadpool', 'Fantastic Four',
-      'Wolverine', 'X-Men', 'Spider-Verse', 'Miles Morales', 'Mary Jane Watson', 'New York City'
-    ];
+      'Wolverine', 'X-Men', 'Spider-Verse', 'Miles Morales', 'Mary Jane Watson', 'New York City',
+      'Spider-Man: Into the Spider-Verse', 'Spider-Man: Across the Spider-Verse', 'Spider-Gwen',
+      'Gwen Stacy', 'Aunt May', 'Uncle Ben', 'Ned Leeds', 'Michelle Jones', 'Happy Hogan',
+      'J. Jonah Jameson', 'Daily Bugle', 'Flash Thompson', 'Liz Allan', 'Betty Brant',
+      'Harry Osborn', 'Norman Osborn', 'Otto Octavius', 'Doctor Octopus', 'Mysterio',
+      'Vulture', 'Sandman', 'Electro', 'Lizard', 'Rhino', 'Scorpion', 'Shocker',
+      'Kraven the Hunter', 'Black Cat', 'Felicia Hardy', 'Carnage', 'Eddie Brock',
+      'Symbiote', 'Sinister Six', 'Hobgoblin', 'Morbius', 'Tombstone', 'Hammerhead',
+      'Prowler', 'Silk', 'Spider-Woman', 'Spider-Man 2099', "Miguel O'Hara",
+      'Web', 'Spider Web', 'Web Shooter', 'Spider Suit', 'Spider Sense', 'Superhero',
+      'Spider', 'Radioactive Spider', 'Science', 'Physics', 'Chemistry', 'Invention',
+      'Multiverse', 'Alternate Universe', 'Portal', 'Magic', 'Spell', 'Memory',
+      'Identity', 'Secret Identity', 'Mask', 'Supervillain', 'Hero', 'Day', 'New',
+      'Queens', 'Manhattan', 'Brooklyn', 'New York', 'Empire State Building',
+      'Statue of Liberty', 'Sanctum Sanctorum', 'Avengers Tower', 'Oscorp',
+      'Stark Industries', 'High School', 'School', 'College', 'University',
+      'Spider-Man: One More Day', 'Spider-Man: No Way Home', 'Spider-Man: Homecoming',
+      'Spider-Man: Far From Home', 'Spider-Man', 'Spider-Man 2', 'Spider-Man 3',
+      'The Amazing Spider-Man', 'The Amazing Spider-Man 2', 'Marvel Comics', 'Comic Book',
+      'Stan Lee', 'Steve Ditko', 'John Romita Sr.', 'Kevin Feige', 'Jon Watts',
+      'Iron Man 2', 'The Incredible Hulk', 'Thor: The Dark World', 'Captain America: The First Avenger',
+      'Captain America: The Winter Soldier', 'Avengers: Age of Ultron', 'Ant-Man and the Wasp',
+      'Thor: Ragnarok', 'Doctor Strange in the Multiverse of Madness', 'Black Panther: Wakanda Forever',
+      'Guardians of the Galaxy Vol. 2', 'Guardians of the Galaxy Vol. 3', 'The Marvels',
+      'The Falcon and the Winter Soldier', 'WandaVision', 'Loki', 'Hawkeye', 'Daredevil: Born Again',
+      'Nick Fury', 'Maria Hill', 'S.H.I.E.L.D.', 'Tony Stark', 'Steve Rogers', 'Bruce Banner',
+      'Natasha Romanoff', 'Clint Barton', 'Wanda Maximoff', 'Vision', 'Sam Wilson',
+      'Bucky Barnes', 'Stephen Strange', 'Thanos', 'Infinity Stones', 'Time Stone',
+      'Iron Spider', 'Iron Spider Suit', 'Nanotechnology', 'Artificial Intelligence',
+      'Friendship', 'Family', 'Responsibility', 'New Beginning', 'Sunrise', 'Tomorrow', 'Future'
+    ])];
+  }
+  function parseRecipe(data, name) {
+    if (!data || !Array.isArray(data.steps) || data.steps.length > 500) return null;
+    const steps = data.steps.map(step => ({ a: step && step.a && step.a.id, b: step && step.b && step.b.id, result: step && step.result && step.result.id }));
+    if (!steps.length || steps.some(step => [step.a, step.b, step.result].some(x => typeof x !== 'string' || !x.trim())) ||
+        !steps.some(step => step.result.toLowerCase() === name.toLowerCase())) return null;
+    return steps;
+  }
+  // One bounded request at a time between crafts; this does not block the
+  // game indefinitely if the community service is slow or unavailable.
+  async function lookupMarvelRecipe(name) {
+    const url = new URL('https://infinibrowser.wiki/api/recipe');
+    url.searchParams.set('id', name);
+    const controller = new AbortController();
+    let timeout;
+    try {
+      return await Promise.race([
+        (async () => {
+          const response = await window.fetch(url.href, { credentials: 'omit', signal: controller.signal });
+          if (response.status === 404) return null;
+          if (!response.ok) { const error = new Error('HTTP ' + response.status); error.status = response.status; throw error; }
+          return parseRecipe(await response.json(), name);
+        })(),
+        new Promise((_, reject) => { timeout = setTimeout(() => { controller.abort(); reject(new Error('timed out')); }, 3000); })
+      ]);
+    } finally { clearTimeout(timeout); }
   }
   // Recipe service receives only the requested item name, not the save.
   button('research').onclick = async () => {
@@ -629,21 +734,19 @@
         url.searchParams.set('id', name);
         const response = await researchJSON(url.href);
         if (response.status === 404) return null;
-        if (!response.ok) throw new Error('Recipe service returned HTTP ' + response.status);
+        if (!response.ok) { const error = new Error('Recipe service returned HTTP ' + response.status); error.status = response.status; throw error; }
         const data = response.data;
-        if (!data || !Array.isArray(data.steps) || data.steps.length > 500) return null;
-        const steps = data.steps.map(step => ({ a: step && step.a && step.a.id, b: step && step.b && step.b.id, result: step && step.result && step.result.id }));
-        if (!steps.length || steps.some(step => [step.a, step.b, step.result].some(x => typeof x !== 'string' || !x.trim())) ||
-            !steps.some(step => step.result.toLowerCase() === name.toLowerCase())) return null;
-        return steps;
+        return parseRecipe(data, name);
       }
-      let steps = null, recipeUnavailable = false;
-      try { steps = await recipeFor(target); } catch (_) { recipeUnavailable = true; }
+      let steps = null, recipeUnavailable = false, recipeErrorStatus = null;
+      try { steps = await recipeFor(target); } catch (error) { recipeUnavailable = true; recipeErrorStatus = error.status; }
       if (closed || version !== researchVersion) return;
       if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
       if (steps) {
         plan = { target, goal: target, steps, related: false };
-        focus = { target, terms: [] };
+        const roadmap = marvelRoadmap(target);
+        focus = { target, terms: roadmap.slice(0, 20), recipeQueue: [] };
+        if (roadmap.length) focus.marvelResearch = { names: roadmap, index: 0, nextAt: count + 3, retryAt: 0, disabled: false, force: false };
         field('research').textContent = `Found ${steps.length} recipe steps. Crafting missing items.`;
       } else {
         // Wikipedia links are contextual hints, not evidence of a game recipe.
@@ -789,17 +892,24 @@
         const depth = [1, 3, 5].includes(configuredDepth) ? configuredDepth : 3;
         const recipeCandidates = roadmap.length ? roadmap : terms;
         const lookupLimit = roadmap.length ? 20 : depth;
+        const checkedRoadmap = new Set();
         for (const name of (recipeUnavailable || (!roadmap.length && localSimilar) ? [] : [...new Set(recipeCandidates.filter(name => !have.has(name.toLowerCase())))].slice(0, lookupLimit))) {
           let relatedSteps;
-          try { relatedSteps = await recipeFor(name); } catch (_) { recipeUnavailable = true; break; }
+          try { relatedSteps = await recipeFor(name); } catch (error) { recipeUnavailable = true; recipeErrorStatus = error.status; break; }
           if (closed || version !== researchVersion) return;
           if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
+          checkedRoadmap.add(name.toLowerCase());
           if (relatedSteps) {
             const candidatePlan = { target, goal: name, steps: relatedSteps, related: true, relationship: relationshipByName.get(name.toLowerCase()) || (roadmap.length ? 'Marvel franchise hint' : 'linked topic') };
             if (!plan) plan = candidatePlan; else focus.recipeQueue.push(candidatePlan);
             if (!roadmap.length) break;
           }
         }
+        if (roadmap.length) focus.marvelResearch = {
+          names: roadmap.filter(name => !checkedRoadmap.has(name.toLowerCase())), index: 0,
+          nextAt: count + 3, retryAt: recipeUnavailable ? Date.now() + (recipeErrorStatus === 429 ? 300000 : 60000) : 0,
+          disabled: [401, 403].includes(recipeErrorStatus), force: false
+        };
         const ownedSimilar = !plan && localSimilar;
         if (ownedSimilar) { focus.anchor = ownedSimilar.text; focus.anchorRemaining = 5; }
         const note = recipeUnavailable ? 'Recipe service unavailable' : 'No target recipe found';

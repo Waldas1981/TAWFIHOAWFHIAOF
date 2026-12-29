@@ -1060,3 +1060,127 @@ test('dedicated button replaces an unfinished lookup without the old result taki
   assert.match(app.fields.research.textContent, /Exploring toward Spider-Man: Brand New Day/);
   app.context.infinityExplorer.close();
 });
+
+test('Spider-Man search continues beyond the first twenty related recipes and crafts a later one', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.targetMode.value = 'all';
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  const items = app.context.IC.getItems();
+  const lookedUp = [];
+  const original = app.context.fetch;
+  let lateName = null;
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'neal.fun') return original(value);
+    if (url.hostname !== 'infinibrowser.wiki') return { ok: true, json: async () => ({ query: { pages: [{}], search: [] } }) };
+    const name = url.searchParams.get('id');
+    lookedUp.push(name);
+    if (lookedUp.length === 22) {
+      lateName = name;
+      return { ok: true, json: async () => ({ steps: [{ a: { id: 'Water' }, b: { id: 'Fire' }, result: { id: name } }] }) };
+    }
+    return { ok: true, json: async () => ({ steps: [] }) };
+  };
+  app.context.IC.craft = async (a, b) => {
+    app.requests.push([a, b]);
+    if (lateName) { const item = { id: 99, text: lateName, recipes: [] }; items.push(item); return item; }
+    return items[0];
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.equal(lookedUp.length, 21); // target and first 20 hints
+  for (let i = 0; i < 12 && !lateName; i++) {
+    assert.ok(app.timer); app.timer(); await new Promise(setImmediate);
+  }
+  assert.ok(lateName, 'lookup continues after the first batch');
+  assert.ok(app.timer); app.timer(); await new Promise(setImmediate);
+  assert.ok(items.some(item => item.text === lateName), 'later related recipe was crafted');
+  assert.ok(app.fields.log.children.some(line => line.textContent.includes(`Found a related recipe for ${lateName}`)));
+  app.context.infinityExplorer.close();
+});
+
+test('rate-limited related research cools down instead of making repeated requests', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.targetMode.value = 'all';
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  const items = app.context.IC.getItems();
+  let requests = 0;
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'neal.fun') return original(value);
+    if (url.hostname === 'infinibrowser.wiki') { requests++; return { ok: false, status: 429 }; }
+    throw new Error('offline');
+  };
+  app.context.IC.craft = async (a, b) => { app.requests.push([a, b]); return items[0]; };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  for (let i = 0; i < 2; i++) { assert.ok(app.timer); app.timer(); await new Promise(setImmediate); }
+  assert.equal(requests, 1);
+  app.advance(300000);
+  assert.ok(app.timer); app.timer(); await new Promise(setImmediate);
+  assert.equal(requests, 2);
+  app.context.infinityExplorer.close();
+});
+
+test('research continues through the related list when collection pairs are exhausted', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.targetMode.value = 'all';
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  const items = app.context.IC.getItems();
+  items.pop();
+  let requests = 0;
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'neal.fun') return original(value);
+    if (url.hostname === 'infinibrowser.wiki') { requests++; return { ok: true, json: async () => ({ steps: [] }) }; }
+    return { ok: true, json: async () => ({ query: { pages: [{}], search: [] } }) };
+  };
+  app.context.IC.craft = async (a, b) => { app.requests.push([a, b]); return items[0]; };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  for (let i = 0; i < 8; i++) { assert.ok(app.timer); app.timer(); await new Promise(setImmediate); }
+  assert.ok(requests > 21, 'related lookups continue after all pairs are tried');
+  app.context.infinityExplorer.close();
+});
+
+test('pausing while related research is in flight discards the result until restarted', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.targetMode.value = 'all';
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  const items = app.context.IC.getItems();
+  let requests = 0, finish;
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    const url = new URL(value);
+    if (url.hostname === 'neal.fun') return original(value);
+    if (url.hostname === 'infinibrowser.wiki') {
+      requests++;
+      if (requests === 22) return new Promise(resolve => { finish = resolve; });
+      return { ok: true, json: async () => ({ steps: [] }) };
+    }
+    return { ok: true, json: async () => ({ query: { pages: [{}], search: [] } }) };
+  };
+  app.context.IC.craft = async (a, b) => { app.requests.push([a, b]); return items[0]; };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  for (let i = 0; i < 8 && !finish; i++) { assert.ok(app.timer); app.timer(); await new Promise(setImmediate); }
+  assert.ok(finish);
+  app.context.infinityExplorer.pause();
+  const craftsBefore = app.requests.length;
+  finish({ ok: true, json: async () => ({ steps: [{ a: { id: 'Water' }, b: { id: 'Fire' }, result: { id: 'Unused' } }] }) });
+  await new Promise(setImmediate);
+  assert.equal(app.requests.length, craftsBefore);
+  assert.equal(app.timer, null);
+  assert.doesNotMatch(app.fields.log.children.map(line => line.textContent).join('\n'), /Found a related recipe for/);
+  app.context.infinityExplorer.close();
+});
