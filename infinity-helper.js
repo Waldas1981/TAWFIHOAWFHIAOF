@@ -404,15 +404,18 @@
         focus.anchor = have.get(plan.goal.toLowerCase()).text;
         focus.anchorRemaining = 5;
         plan = null;
-      } else if (!plan.steps.length) { pause('Recipe ended without its result. Find another recipe.'); return; }
+      } else if (!plan.steps.length) { log('Recipe ended without its result; continuing target exploration.'); plan = null; }
     }
     if (plan) {
       const have = new Map(items.map(item => [item.text.toLowerCase(), item]));
       const step = plan.steps[0];
       const a = have.get(step.a.toLowerCase()), b = have.get(step.b.toLowerCase());
-      if (!a || !b) { pause(`Recipe needs ${!a ? step.a : step.b}, which is missing. Try another recipe.`); return; }
-      pair = [a, b]; expected = step.result;
-    } else {
+      if (!a || !b) {
+        log(`Recipe needs ${!a ? step.a : step.b}, which is missing; continuing target exploration.`);
+        plan = null;
+      } else { pair = [a, b]; expected = step.result; }
+    }
+    if (!plan) {
       const excluded = new Set(field('exclude').value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
       const pool = items.filter(item => !excluded.has(item.text.toLowerCase()));
       if (!pool.length) { pause('No ingredients available after exclusions.'); return; }
@@ -462,7 +465,12 @@
       }
       log(`${a.text} + ${b.text} → ${name ? (result.emoji || '') + ' ' + name : 'Nothing / no result'}${isNew ? ' ✨ new item' : ''}${isFirst ? ' 🏆 first discovery' : ''}`, isFirst ? 'first' : isNew ? 'new' : !name ? 'nothing' : 'other');
       persist(); stats();
-      if (expected && (!name || name.toLowerCase() !== expected.toLowerCase())) pause(`Recipe expected ${expected}, but got ${name || 'Nothing'}. Stopped; recipe may be outdated.`);
+      if (expected && (!name || name.toLowerCase() !== expected.toLowerCase())) {
+        log(`Recipe expected ${expected}, but got ${name || 'Nothing'}. Continuing target exploration.`);
+        plan = null;
+        if (singleStep) pause('One step complete; recipe differed.');
+        else if (running && !checkStop()) status(`Recipe differed; continuing to search for ${target}.`);
+      }
       else if (target && name && name.toLowerCase() === target.toLowerCase()) { plan = null; focus = null; pause(`Found ${name}!`); }
       else if (isFirst && field('firstAction').value === 'pause') pause('Paused after a confirmed first discovery.');
       else if (singleStep) pause('One step complete.');
@@ -526,13 +534,31 @@
     searching = true;
     field('research').textContent = 'Checking Infinite Craft Browser…';
     try {
+      // All external research shares a fixed time budget. Slow or unavailable
+      // services must not prevent target exploration from starting.
+      const researchDeadline = Date.now() + 12000;
+      async function researchJSON(url) {
+        const remaining = researchDeadline - Date.now();
+        if (remaining <= 0) throw new Error('Research timed out');
+        const controller = new AbortController();
+        let deadlineTimer;
+        try {
+          return await Promise.race([
+            (async () => {
+              const response = await window.fetch(url, { credentials: 'omit', signal: controller.signal });
+              return { ok: response.ok, status: response.status, data: response.ok ? await response.json() : null };
+            })(),
+            new Promise((_, reject) => { deadlineTimer = setTimeout(() => { controller.abort(); reject(new Error('Research timed out')); }, remaining); })
+          ]);
+        } finally { clearTimeout(deadlineTimer); }
+      }
       async function recipeFor(name) {
         const url = new URL('https://infinibrowser.wiki/api/recipe');
         url.searchParams.set('id', name);
-        const response = await window.fetch(url.href, { credentials: 'omit' });
+        const response = await researchJSON(url.href);
         if (response.status === 404) return null;
         if (!response.ok) throw new Error('Recipe service returned HTTP ' + response.status);
-        const data = await response.json();
+        const data = response.data;
         if (!data || !Array.isArray(data.steps) || data.steps.length > 500) return null;
         const steps = data.steps.map(step => ({ a: step && step.a && step.a.id, b: step && step.b && step.b.id, result: step && step.result && step.result.id }));
         if (!steps.length || steps.some(step => [step.a, step.b, step.result].some(x => typeof x !== 'string' || !x.trim())) ||
@@ -553,9 +579,9 @@
           prop: 'links|pageprops', ppprop: 'wikibase_item', plnamespace: '0', pllimit: '20', redirects: '1', titles: target, origin: '*' });
         let data = null, wikiUnavailable = false;
         try {
-          const wiki = await window.fetch('https://en.wikipedia.org/w/api.php?' + params, { credentials: 'omit' });
+          const wiki = await researchJSON('https://en.wikipedia.org/w/api.php?' + params);
           if (!wiki.ok) throw new Error('Related-word research unavailable');
-          data = await wiki.json();
+          data = wiki.data;
         } catch (_) { wikiUnavailable = true; }
         if (closed || version !== researchVersion) return;
         if (field('target').value.trim().toLowerCase() !== target.toLowerCase()) throw new Error('Target changed; search again');
@@ -568,9 +594,9 @@
           try {
             async function wikidata(params) {
               const query = new URLSearchParams({ action: 'wbgetentities', format: 'json', origin: '*', ...params });
-              const response = await window.fetch('https://www.wikidata.org/w/api.php?' + query, { credentials: 'omit' });
+              const response = await researchJSON('https://www.wikidata.org/w/api.php?' + query);
               if (!response.ok) throw new Error('Wikidata unavailable');
-              return response.json();
+              return response.data;
             }
             const info = await wikidata({ ids: entityId, props: 'claims' });
             if (closed || version !== researchVersion) return;
@@ -660,9 +686,9 @@
         try {
           const search = new URLSearchParams({ action: 'query', list: 'search', srsearch: target,
             srlimit: '5', format: 'json', formatversion: '2', origin: '*' });
-          const response = await window.fetch('https://en.wikipedia.org/w/api.php?' + search, { credentials: 'omit' });
+          const response = await researchJSON('https://en.wikipedia.org/w/api.php?' + search);
           if (response.ok) {
-            const body = await response.json();
+            const body = response.data;
             const results = body && body.query && Array.isArray(body.query.search) ? body.query.search : [];
             similar = results.map(row => row && row.title).filter(name => typeof name === 'string' && name.length <= 60 && similarName(name, target)).slice(0, 3);
           }

@@ -17,12 +17,13 @@ function setup({ fail = false, first = false, failCode = 429 } = {}) {
   const items = [{ id: 1, text: 'Water', emoji: '💧', recipes: [] }, { id: 2, text: 'Fire', emoji: '🔥', recipes: [] }];
   const requests = [];
   const saved = {};
-  let timer, wait, downloaded, blob;
+  let timer, wait, downloaded, blob, currentTime = Date.now();
+  class FakeDate extends Date { static now() { return currentTime; } }
   class MockURL extends URL {
     static createObjectURL(value) { blob = value; return 'blob:test'; }
     static revokeObjectURL() {}
   }
-  const context = { URL: MockURL, URLSearchParams, Blob, console, alert: assert.fail, confirm: () => true,
+  const context = { URL: MockURL, URLSearchParams, Blob, AbortController, Date: FakeDate, console, alert: assert.fail, confirm: () => true,
     location: { hostname: 'neal.fun', pathname: '/infinite-craft/', href: 'https://neal.fun/infinite-craft/' },
     document: { createElement: type => type === 'a' ? { click() { downloaded = this.download; } } : type === 'div' && !context.made ? (context.made = true, panel) : {}, body: { appendChild() {} }, addEventListener() {}, removeEventListener() {} },
     localStorage: { getItem: k => saved[k] || null, setItem: (k, v) => { saved[k] = v; } },
@@ -37,7 +38,7 @@ function setup({ fail = false, first = false, failCode = 429 } = {}) {
     const item = { id: 3, text: 'Steam', emoji: '☁️', recipes: [] }; items.push(item); return item;
   } };
   vm.runInNewContext(script.replace('  function learnPair(a, b, isNew, isFirst) {', '  window.__testRelevance = relevance;\n  function learnPair(a, b, isNew, isFirst) {').replace('  function choose(items, target) {', '  window.__testDiscoveryPotential = discoveryPotential; window.__testExplorationBonus = explorationBonus; window.__testConfidenceBonus = confidenceBonus;\n  function choose(items, target) {').replace('  function chooseSystematically(items, target) {', '  window.__testPairRounds = pairRounds;\n  function chooseSystematically(items, target) {'), context);
-  return { context, fields, buttons, requests, saved, get timer() { return timer; }, get wait() { return wait; }, get downloaded() { return downloaded; }, get blob() { return blob; } };
+  return { context, fields, buttons, requests, saved, get timer() { return timer; }, get wait() { return wait; }, get downloaded() { return downloaded; }, get blob() { return blob; }, advance(ms) { currentTime += ms; } };
 }
 
 test('starts automatically, crafts with game API, and displays the updated collection', async () => {
@@ -759,5 +760,46 @@ test('round-robin generator includes every unordered pair including self-pairs',
     assert.equal(keys.length, n * (n + 1) / 2);
     assert.equal(new Set(keys).size, keys.length);
   }
+  app.context.infinityExplorer.close();
+});
+
+
+test('unresponsive research times out and target exploration still starts', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.target.value = 'Unseen Target';
+  const original = app.context.fetch;
+  let signal;
+  app.context.fetch = async (value, options) => {
+    if (new URL(value).hostname === 'neal.fun') return original(value);
+    signal = options.signal;
+    return new Promise(() => {});
+  };
+  const pending = app.buttons.research.onclick();
+  app.advance(12000);
+  app.timer();
+  await pending;
+  await new Promise(setImmediate);
+  assert.equal(signal.aborted, true);
+  assert.match(app.fields.research.textContent, /Exploring toward Unseen Target/);
+  assert.equal(app.requests.length, 2);
+  app.context.infinityExplorer.close();
+});
+
+test('outdated recipe result continues searching for the original target', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    if (new URL(value).hostname === 'neal.fun') return original(value);
+    return { ok: true, json: async () => ({ steps: [{ a: { id: 'Water' }, b: { id: 'Fire' }, result: { id: 'Unseen Target' } }] }) };
+  };
+  app.fields.target.value = 'Unseen Target';
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  assert.match(app.fields.status.textContent, /Recipe differed; continuing to search for Unseen Target/);
+  assert.ok(app.timer);
   app.context.infinityExplorer.close();
 });
