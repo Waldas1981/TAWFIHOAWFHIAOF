@@ -37,7 +37,7 @@ function setup({ fail = false, first = false, failCode = 429 } = {}) {
     if (!r.ok) return null;
     const item = { id: 3, text: 'Steam', emoji: '☁️', recipes: [] }; items.push(item); return item;
   } };
-  vm.runInNewContext(script.replace('  function learnPair(a, b, isNew, isFirst) {', '  window.__testRelevance = relevance;\n  function learnPair(a, b, isNew, isFirst) {').replace('  function choose(items, target) {', '  window.__testDiscoveryPotential = discoveryPotential; window.__testExplorationBonus = explorationBonus; window.__testConfidenceBonus = confidenceBonus;\n  function choose(items, target) {').replace('  function chooseSystematically(items, target) {', '  window.__testPairRounds = pairRounds;\n  function chooseSystematically(items, target) {'), context);
+  vm.runInNewContext(script.replace('  function learnPair(a, b, isNew, isFirst) {', '  window.__testRelevance = relevance;\n  function learnPair(a, b, isNew, isFirst) {').replace('  function choose(items, target) {', '  window.__testDiscoveryPotential = discoveryPotential; window.__testExplorationBonus = explorationBonus; window.__testConfidenceBonus = confidenceBonus;\n  function choose(items, target) {').replace('  function chooseSystematically(items, target) {', '  window.__testPairRounds = pairRounds;\n  function chooseSystematically(items, target) {').replace('  function discoveryPotential(item) {', '  window.__targetBrain = { learnTargetResult, chooseLearnedPair, targetSignal, targetLearning, persist };\n  function discoveryPotential(item) {'), context);
   return { context, fields, buttons, requests, saved, get timer() { return timer; }, get wait() { return wait; }, get downloaded() { return downloaded; }, get blob() { return blob; }, advance(ms) { currentTime += ms; } };
 }
 
@@ -1276,5 +1276,80 @@ test('the reported longer-name recipe is checked before a slow encyclopedia', as
   await new Promise(setImmediate);
   assert.ok(items.some(item => item.text === 'hi Spider-Man: Brand New Day'));
   assert.equal(app.fields.target.value, 'Spider-Man: Brand New Day');
+  app.context.infinityExplorer.close();
+});
+
+test('target feedback learns only a closer result and selects untried allowed partners', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  const brain = app.context.__targetBrain;
+  const target = 'Spider-Man: Brand New Day';
+  brain.learnTargetResult(target, 'Water', 'Fire', 'Spider-Man');
+  assert.equal(brain.targetLearning.size, 2);
+  brain.learnTargetResult(target, 'Water', 'Fire', 'Nothing');
+  brain.learnTargetResult(target, 'Spider-Man', 'Fire', 'Water');
+  assert.equal(brain.targetLearning.size, 2);
+  assert.equal(brain.targetSignal('Newspaper', target), 0);
+  const items = [{ text: 'Water' }, { text: 'Moon' }, { text: 'Stone' }];
+  const pair = brain.chooseLearnedPair(items, target);
+  assert.equal(pair[0].text, 'Water');
+  assert.ok(['Moon', 'Stone'].includes(pair[1].text));
+  assert.equal(brain.chooseLearnedPair(items, 'Another Target'), null);
+  assert.equal(brain.chooseLearnedPair([{ text: 'Moon' }, { text: 'Stone' }], target), null);
+  brain.persist();
+  assert.equal(JSON.parse(app.saved['infinity-explorer-target-learning-v1-0']).length, 2);
+  app.buttons.resetLearning.click();
+  assert.equal(brain.targetLearning.size, 0);
+  assert.deepEqual(JSON.parse(app.saved['infinity-explorer-target-learning-v1-0']), []);
+  app.context.infinityExplorer.close();
+});
+
+test('confirmed target results feed the target feedback model', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  app.fields.targetMode.value = 'all';
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    if (new URL(value).hostname === 'neal.fun') return original(value);
+    throw new Error('offline');
+  };
+  const items = app.context.IC.getItems();
+  app.context.IC.craft = async (a, b) => {
+    app.requests.push([a, b]);
+    const item = { id: 10, text: 'Spider-Man', recipes: [] };
+    items.push(item); return item;
+  };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  const stored = JSON.parse(app.saved['infinity-explorer-target-learning-v1-0']);
+  assert.ok(stored.length > 0);
+  assert.ok(stored.every(row => JSON.parse(row[0])[0] === 'spider-man: brand new day'));
+  app.context.infinityExplorer.close();
+});
+
+test('learned target-feedback turn is interleaved with broad exploration', async () => {
+  const app = setup();
+  await new Promise(setImmediate);
+  app.context.infinityExplorer.pause();
+  app.fields.target.value = 'Spider-Man: Brand New Day';
+  app.fields.targetMode.value = 'all';
+  const items = app.context.IC.getItems();
+  items.push({ id: 15, text: 'Moon', recipes: [] });
+  app.context.__targetBrain.learnTargetResult('Spider-Man: Brand New Day', 'Water', 'Moon', 'Spider-Man');
+  const original = app.context.fetch;
+  app.context.fetch = async value => {
+    if (new URL(value).hostname === 'neal.fun') return original(value);
+    throw new Error('offline');
+  };
+  app.context.IC.craft = async (a, b) => { app.requests.push([a, b]); return items[0]; };
+  await app.buttons.research.onclick();
+  await new Promise(setImmediate);
+  app.timer(); await new Promise(setImmediate);
+  assert.ok(app.requests[2].includes('Moon') || app.requests[2].includes('Water'));
+  assert.ok(app.fields.log.children.some(line => /→/.test(line.textContent)));
+  assert.equal(new Set(app.requests.map(pair => JSON.stringify([...pair].sort()))).size, app.requests.length);
   app.context.infinityExplorer.close();
 });

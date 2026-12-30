@@ -14,6 +14,7 @@
   const save = String(IC.getCurrentSave ? IC.getCurrentSave() : 'default');
   const storageKey = 'infinity-explorer-pairs-v1-' + save;
   const learningKey = 'infinity-explorer-learning-v1-' + save;
+  const targetLearningKey = 'infinity-explorer-target-learning-v1-' + save;
   const firstsKey = 'infinity-explorer-firsts-v1-' + save;
   const settingsKey = 'infinity-explorer-settings-v1-' + save;
   let firstHistory = [];
@@ -33,6 +34,16 @@
       }
     }
   } catch (_) { /* Learning will remain in memory. */ }
+  // Feedback is local to this game save and target; only confirmed results
+  // are used. Limit stored records to keep console storage bounded.
+  const targetLearning = new Map();
+  try {
+    const rows = JSON.parse(localStorage.getItem(targetLearningKey) || '[]');
+    if (Array.isArray(rows)) for (const row of rows.slice(-2000)) {
+      if (Array.isArray(row) && typeof row[0] === 'string' && row[0].length < 500 &&
+          Number.isFinite(row[1]) && row[1] > 0 && row[1] <= 100) targetLearning.set(row[0], row[1]);
+    }
+  } catch (_) { /* Use memory if storage is unavailable. */ }
   let tried = new Set();
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || '[]');
@@ -115,6 +126,7 @@
     try {
       localStorage.setItem(storageKey, JSON.stringify([...tried]));
       localStorage.setItem(learningKey, JSON.stringify([...learning].map(([name, value]) => [name, value.tries, value.hits, value.firsts, value.firstObserved])));
+      localStorage.setItem(targetLearningKey, JSON.stringify([...targetLearning]));
       localStorage.setItem(firstsKey, JSON.stringify(firstHistory));
     }
     catch (_) { status('Storage unavailable: tried pairs will be forgotten on reload.'); }
@@ -170,6 +182,34 @@
       if (isFirst === true) record.firsts++;
       learning.set(name, record);
     }
+  }
+  function targetSignal(name, target) {
+    const significant = [...new Set(words(target).filter(w => w.length >= 4 && !['the', 'film', 'movie'].includes(w)))];
+    if (!name || !significant.length) return 0;
+    const got = new Set(words(name));
+    return significant.filter(w => got.has(w)).length / significant.length;
+  }
+  const targetLearningId = (target, name) => JSON.stringify([target.toLowerCase(), name.toLowerCase()]);
+  function learnTargetResult(target, a, b, result) {
+    if (!target || !result || result.toLowerCase() === 'nothing') return;
+    const gain = targetSignal(result, target) - Math.max(targetSignal(a, target), targetSignal(b, target));
+    if (gain <= 0) return;
+    for (const name of new Set([a, b])) {
+      const key = targetLearningId(target, name);
+      const value = Math.min(100, (targetLearning.get(key) || 0) + gain);
+      targetLearning.delete(key); targetLearning.set(key, value);
+    }
+    while (targetLearning.size > 2000) targetLearning.delete(targetLearning.keys().next().value);
+  }
+  function chooseLearnedPair(items, target) {
+    const ranked = items.map(item => ({ item, score: targetLearning.get(targetLearningId(target, item.text)) || 0 }))
+      .filter(row => row.score > 0).sort((a, b) => b.score - a.score || a.item.text.localeCompare(b.item.text));
+    for (const row of ranked) {
+      const partners = items.filter(item => item.text !== row.item.text && !unavailablePair(row.item.text, item.text));
+      partners.sort((a, b) => (learning.get(a.text)?.tries || 0) - (learning.get(b.text)?.tries || 0) || a.text.localeCompare(b.text));
+      if (partners.length) { choiceReason = 'Using target feedback'; return [row.item, partners[0]]; }
+    }
+    return null;
   }
   function discoveryPotential(item) {
     // Specific-looking multiword names are only a heuristic, not proof that a
@@ -531,6 +571,7 @@
       const guideTurn = focus ? (focus.guideTurn || 0) : 0;
       if (focus) focus.guideTurn = guideTurn + 1;
       if (target && guideTurn % 3 === 0) pair = chooseLongerSpiderPair(pool, target);
+      if (!pair && target && guideTurn % 6 === 1) pair = chooseLearnedPair(pool, target);
       if (!pair && target && field('targetMode').value !== 'smart') {
         pair = guideTurn % 3 === 0 ? chooseMarvelPair(pool, target) : null;
         if (!pair) pair = chooseSystematically(pool, target);
@@ -574,6 +615,7 @@
       const isNew = name && !items.some(x => x.text === name);
       const isFirst = !!(response && response.first);
       learnPair(a.text, b.text, !!isNew, response && response.firstKnown ? isFirst : null);
+      learnTargetResult(target, a.text, b.text, name);
       if (isFirst && name) {
         firstDiscoveries++;
         firstHistory.push({ result: name, a: a.text, b: b.text, time: new Date().toISOString() });
@@ -1026,7 +1068,7 @@
   };
   button('resetLearning').onclick = () => {
     if (!confirm('Reset ingredient success rates for this save? Your items, discoveries and tried pairs will be kept.')) return;
-    learning.clear(); persist();
+    learning.clear(); targetLearning.clear(); persist();
     status('Ingredient learning reset.');
   };
   button('clearLog').onclick = () => { sessionLog = []; renderLog(); };
